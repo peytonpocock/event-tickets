@@ -7,6 +7,7 @@ import {
 import { nowIso, isoIn, randomCode, money, moneyExact, fmtDate, fmtTime, absUrl, esc } from "./util";
 import { sendMail, layout } from "./email";
 import * as stripe from "./stripe";
+import { getOrg, orgUrl, type Org } from "./org";
 
 export interface OrderRow {
   id: number; public_id: string; event_id: number; name: string; email: string; phone: string | null;
@@ -14,6 +15,7 @@ export interface OrderRow {
   promo_code_id: number | null; stripe_session_id: string | null; stripe_payment_intent: string | null;
   hold_expires_at: string | null; note: string | null; created_at: string; paid_at: string | null;
   refunded_at: string | null; emailed_at: string | null;
+  answers: string | null; platform_fee_pence: number; stripe_account_id: string | null; holder_names: string | null;
 }
 export interface PromoRow {
   id: number; event_id: number; code: string; percent_off: number | null; amount_off_pence: number | null;
@@ -50,9 +52,10 @@ export function priceOrder(ev: EventRow, types: TypeView[], request: Record<numb
   for (const [idStr, qtyRaw] of Object.entries(request)) {
     const qty = Math.floor(Number(qtyRaw) || 0);
     if (qty <= 0) continue;
-    const t = types.find((x) => x.id === Number(idStr) && !x.hidden);
+    const t = types.find((x) => x.id === Number(idStr) && !x.hidden && !x.locked);
     if (!t) return "One of those ticket types isn't available.";
     if (qty > t.maxPerOrder) return `You can buy up to ${t.maxPerOrder} ${t.name} tickets per order.`;
+    if (qty < t.minPerOrder) return `${t.name} tickets are sold in orders of at least ${t.minPerOrder}.`;
     const a = allocate(t, qty);
     if (!a) return t.available > 0 ? `Only ${t.available} ${t.name} left.` : `${t.name} is sold out.`;
     allocations.push(...a);
@@ -69,7 +72,8 @@ export function priceOrder(ev: EventRow, types: TypeView[], request: Record<numb
     off = Math.min(off, a.unitPrice);
     subtotal += a.unitPrice * a.quantity;
     discount += off * a.quantity;
-    if (a.unitPrice - off > 0) fee += ev.booking_fee_pence * a.quantity;
+    const net = a.unitPrice - off;
+    if (net > 0) fee += (ev.booking_fee_pence + Math.round((net * (ev.booking_fee_percent || 0)) / 100)) * a.quantity;
     lines.push({ label: `${a.typeName} (${a.tierName})`, quantity: a.quantity, unit: a.unitPrice, discountEach: off });
   }
   return { allocations, subtotal, discount, fee, total: subtotal - discount + fee, ticketCount, lines };
@@ -77,6 +81,7 @@ export function priceOrder(ev: EventRow, types: TypeView[], request: Record<numb
 
 export async function createOrder(env: Env, ev: EventRow, input: {
   name: string; email: string; phone: string | null; request: Record<number, number>; promoCode?: string;
+  codes?: string[]; answers?: Record<string, string> | null; holderNames?: Record<number, string[]> | null;
 }): Promise<{ order: OrderRow; priced: Priced } | { error: string }> {
   const db = env.DB;
   if (eventSaleState(ev) !== "on_sale") return { error: "Tickets aren't on sale right now." };
@@ -87,16 +92,18 @@ export async function createOrder(env: Env, ev: EventRow, input: {
     promo = p;
   }
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { types } = await eventAvailability(db, ev);
+    const { types } = await eventAvailability(db, ev, input.codes || []);
     const priced = priceOrder(ev, types, input.request, promo);
     if (typeof priced === "string") return { error: priced };
     const publicId = randomCode(12);
     const holdUntil = isoIn(Math.max(3, ev.hold_minutes) * 60_000);
     const stmts = [
       db.prepare(
-        `INSERT INTO orders (public_id, event_id, name, email, phone, status, subtotal_pence, discount_pence, fee_pence, total_pence, promo_code_id, hold_expires_at)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
-      ).bind(publicId, ev.id, input.name, input.email, input.phone, priced.subtotal, priced.discount, priced.fee, priced.total, promo?.id ?? null, holdUntil),
+        `INSERT INTO orders (public_id, event_id, name, email, phone, status, subtotal_pence, discount_pence, fee_pence, total_pence, promo_code_id, hold_expires_at, answers, holder_names)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(publicId, ev.id, input.name, input.email, input.phone, priced.subtotal, priced.discount, priced.fee, priced.total, promo?.id ?? null, holdUntil,
+        input.answers && Object.keys(input.answers).length ? JSON.stringify(input.answers) : null,
+        input.holderNames && Object.keys(input.holderNames).length ? JSON.stringify(input.holderNames) : null),
       ...priced.allocations.map((a, i) => db.prepare(
         `INSERT INTO order_items (order_id, ticket_type_id, tier_id, quantity, unit_price_pence)
          VALUES ((SELECT id FROM orders WHERE public_id = ?), ?, ?, ?, ?)`,
@@ -135,7 +142,7 @@ export async function orderItems(db: D1Database, orderId: number) {
 }
 export async function orderTickets(db: D1Database, orderId: number) {
   return (await db.prepare(
-    `SELECT k.*, t.name AS type_name, p.name AS tier_name FROM tickets k
+    `SELECT k.*, t.name AS type_name, t.admits AS admits, p.name AS tier_name FROM tickets k
      JOIN ticket_types t ON t.id = k.ticket_type_id LEFT JOIN price_tiers p ON p.id = k.tier_id
      WHERE k.order_id = ? ORDER BY k.id`,
   ).bind(orderId).all<any>()).results;
@@ -145,10 +152,15 @@ async function issueTickets(db: D1Database, order: OrderRow) {
   const existing = await db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE order_id = ?").bind(order.id).first<{ n: number }>();
   if (existing && existing.n > 0) return;
   const items = await orderItems(db, order.id);
+  let names: Record<string, string[]> = {};
+  try { names = order.holder_names ? JSON.parse(order.holder_names) : {}; } catch {}
+  const used: Record<string, number> = {};
   const stmts = [];
   for (const it of items) for (let i = 0; i < it.quantity; i++) {
-    stmts.push(db.prepare("INSERT INTO tickets (code, order_id, event_id, ticket_type_id, tier_id) VALUES (?, ?, ?, ?, ?)")
-      .bind(randomCode(10), order.id, order.event_id, it.ticket_type_id, it.tier_id));
+    const k = String(it.ticket_type_id);
+    const n = (names[k] || [])[used[k] = (used[k] ?? -1) + 1] || null;
+    stmts.push(db.prepare("INSERT INTO tickets (code, order_id, event_id, ticket_type_id, tier_id, holder_name) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(randomCode(10), order.id, order.event_id, it.ticket_type_id, it.tier_id, n ? String(n).slice(0, 80) : null));
   }
   if (stmts.length) await db.batch(stmts);
 }
@@ -175,12 +187,13 @@ export async function markPaid(env: Env, order: OrderRow, paymentIntent: string 
       const claim = await db.prepare("UPDATE orders SET status = 'refunded', refunded_at = ?, stripe_payment_intent = ?, note = 'Paid after the hold ran out and the tickets had gone, refunded automatically' WHERE id = ? AND status IN ('pending','expired')")
         .bind(nowIso(), paymentIntent, order.id).run();
       if (claim.meta.changes && paymentIntent && env.STRIPE_SECRET_KEY) {
-        try { await stripe.refundPayment(env, paymentIntent, order.public_id); } catch (e) { console.error("auto refund failed", e); }
+        try { await stripe.refundPayment(env, paymentIntent, order.public_id, undefined, order.stripe_account_id); } catch (e) { console.error("auto refund failed", e); }
+        const org = await getOrg(db, ev.org_id);
         await sendMail(env, {
-          to: order.email, orderId: order.id,
+          to: order.email, orderId: order.id, org,
           subject: `Sorry, ${ev.name} sold out before your payment finished`,
-          text: `Hi ${order.name},\n\nYour payment came through after your ticket hold ran out, and the last tickets had already gone. We've refunded you in full (${moneyExact(order.total_pence)}). It usually shows in 5 to 10 days.\n\nSorry about that.`,
-          html: layout(env, "Sorry, those tickets sold out", `<p>Hi ${esc(order.name)},</p><p>Your payment came through after your ticket hold ran out, and the last tickets had already gone. We've refunded you in full (${moneyExact(order.total_pence)}). It usually shows in 5 to 10 days.</p><p>Sorry about that.</p>`),
+          text: `Hi ${order.name},\n\nYour payment came through after your ticket hold ran out, and the last tickets had already gone. We've refunded you in full (${moneyExact(order.total_pence, ev.currency)}). It usually shows in 5 to 10 days.\n\nSorry about that.`,
+          html: layout(env, "Sorry, those tickets sold out", `<p>Hi ${esc(order.name)},</p><p>Your payment came through after your ticket hold ran out, and the last tickets had already gone. We've refunded you in full (${moneyExact(order.total_pence, ev.currency)}). It usually shows in 5 to 10 days.</p><p>Sorry about that.</p>`, org),
         });
       }
       return "refunded";
@@ -232,7 +245,7 @@ export async function cancelOrRefund(env: Env, order: OrderRow, mode: "refund" |
   const db = env.DB;
   if (mode === "refund" && order.total_pence > 0 && order.stripe_payment_intent && !order.stripe_payment_intent.startsWith("demo_")) {
     if (!env.STRIPE_SECRET_KEY) return { error: "Stripe isn't connected, so the refund has to be done in the Stripe dashboard." };
-    try { await stripe.refundPayment(env, order.stripe_payment_intent, order.public_id); }
+    try { await stripe.refundPayment(env, order.stripe_payment_intent, order.public_id, undefined, order.stripe_account_id); }
     catch (e) { return { error: String((e as Error).message) }; }
   }
   const status = mode === "refund" ? "refunded" : "cancelled";
@@ -248,17 +261,21 @@ export async function sendTickets(env: Env, orderId: number, request: Request | 
   const order = await getOrder(db, orderId);
   if (!order || !order.email) return "skipped";
   const ev = (await loadEvent(db, { id: order.event_id }))!;
+  const org = await getOrg(db, ev.org_id);
   const tickets = (await orderTickets(db, order.id)).filter((t: any) => t.status === "valid");
   if (!tickets.length) return "skipped";
-  const orderUrl = absUrl(env, request, `/o/${order.public_id}`);
+  const link = (p: string) => orgUrl(org, absUrl(env, request, "/"), p);
+  const orderUrl = link(`/o/${order.public_id}`);
+  const accent = org?.accent_color || "#f6a623";
   const when = `${fmtDate(ev.starts_at, { weekday: "long", year: undefined })}, ${fmtTime(ev.starts_at)}${ev.ends_at ? " to " + fmtTime(ev.ends_at) : ""}`;
   const where = [ev.venue, ev.address].filter(Boolean).join(", ");
   const ticketBlocks = tickets.map((t: any, i: number) => `
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:2px dashed #14102a;border-radius:10px;margin:14px 0">
       <tr><td style="padding:14px" align="center">
         <div style="font-size:13px;color:#555">Ticket ${i + 1} of ${tickets.length}</div>
-        <div style="font-size:18px;font-weight:bold;margin:4px 0">${esc(t.type_name)}</div>
-        <img src="${absUrl(env, request, `/api/qr/${t.code}.png`)}" width="220" height="220" alt="QR code for ticket ${esc(t.code)}" style="display:block;margin:8px auto">
+        <div style="font-size:18px;font-weight:bold;margin:4px 0">${esc(t.type_name)}${t.admits > 1 ? ` (admits ${t.admits})` : ""}</div>
+        ${t.holder_name ? `<div style="font-size:15px">${esc(t.holder_name)}</div>` : ""}
+        <img src="${link(`/api/qr/${t.code}.png`)}" width="220" height="220" alt="QR code for ticket ${esc(t.code)}" style="display:block;margin:8px auto">
         <div style="font-family:Menlo,Consolas,monospace;font-size:16px;letter-spacing:2px">${esc(t.code)}</div>
       </td></tr></table>`).join("");
   const html = layout(env, `Your tickets for ${ev.name}`, `
@@ -266,13 +283,14 @@ export async function sendTickets(env: Env, orderId: number, request: Request | 
     <p style="margin:0"><b>${esc(when)}</b><br>${esc(where)}</p>
     ${ev.doors_note ? `<p style="margin:8px 0 0">${esc(ev.doors_note)}</p>` : ""}
     ${ev.age_note ? `<p style="margin:8px 0 0">${esc(ev.age_note)}</p>` : ""}
-    <p style="margin:18px 0"><a href="${orderUrl}" style="background:#f6a623;color:#14102a;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:bold">View tickets online</a></p>
+    <p style="margin:18px 0"><a href="${orderUrl}" style="background:${esc(accent)};color:#14102a;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:bold">View tickets online</a></p>
     ${ticketBlocks}
-    <p style="font-size:13px;color:#555">Order ${esc(order.public_id)}${order.total_pence ? ` · Paid ${moneyExact(order.total_pence)}` : ""}. Each QR code lets one person in, once.</p>`);
+    <p style="font-size:13px;color:#555">Order ${esc(order.public_id)}${order.total_pence ? ` · Paid ${moneyExact(order.total_pence, ev.currency)}` : ""}. Each QR code can be used once.</p>
+    ${org?.refund_policy ? `<p style="font-size:12px;color:#777">${esc(org.refund_policy)}</p>` : ""}`, org);
   const text = `Hi ${order.name}, you're in.\n\n${ev.name}\n${when}\n${where}\n\nYour tickets: ${orderUrl}\n\n` +
-    tickets.map((t: any, i: number) => `Ticket ${i + 1}: ${t.type_name}, code ${t.code}`).join("\n") +
-    `\n\nOrder ${order.public_id}. Each QR code lets one person in, once.`;
-  const status = await sendMail(env, { to: order.email, subject: `Your tickets for ${ev.name}`, html, text, orderId: order.id });
+    tickets.map((t: any, i: number) => `Ticket ${i + 1}: ${t.type_name}${t.holder_name ? ` (${t.holder_name})` : ""}, code ${t.code}`).join("\n") +
+    `\n\nOrder ${order.public_id}. Each QR code can be used once.`;
+  const status = await sendMail(env, { to: order.email, subject: `Your tickets for ${ev.name}`, html, text, orderId: order.id, org });
   if (status === "sent") await db.prepare("UPDATE orders SET emailed_at = ? WHERE id = ?").bind(nowIso(), order.id).run();
   return status;
 }

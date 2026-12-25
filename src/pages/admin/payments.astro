@@ -1,0 +1,79 @@
+---
+import Admin from "../../layouts/Admin.astro";
+import { getEnv, paymentRoute, paymentsMode } from "../../lib/env";
+import { createConnectAccount, createAccountLink, getAccount } from "../../lib/stripe";
+import { url, absUrl, moneyExact } from "../../lib/util";
+
+const env = getEnv(Astro.locals);
+let org = (Astro.locals as any).org;
+let error = "";
+const mode = paymentsMode(env);
+const refresh = async () => {
+  if (!org.stripe_account_id || mode !== "stripe") return;
+  try {
+    const a = await getAccount(env, org.stripe_account_id);
+    await env.DB.prepare("UPDATE organizations SET stripe_charges_enabled = ? WHERE id = ?").bind(a.charges_enabled ? 1 : 0, org.id).run();
+    org = { ...org, stripe_charges_enabled: a.charges_enabled ? 1 : 0 };
+  } catch (e) { error = String((e as Error).message); }
+};
+if (Astro.request.method === "POST") {
+  const action = String((await Astro.request.formData()).get("action"));
+  if (mode !== "stripe") error = "The platform's Stripe key isn't set yet, so companies can't connect. (Platform setup page.)";
+  else if (action === "connect") {
+    try {
+      let acct = org.stripe_account_id;
+      if (!acct) {
+        acct = (await createConnectAccount(env, org.support_email, org.name)).id;
+        await env.DB.prepare("UPDATE organizations SET stripe_account_id = ? WHERE id = ?").bind(acct, org.id).run();
+      }
+      const link = await createAccountLink(env, acct, absUrl(env, Astro.request, "/admin/payments?refresh=1"), absUrl(env, Astro.request, "/admin/payments?return=1"));
+      return Astro.redirect(link.url, 303);
+    } catch (e) { error = String((e as Error).message); }
+  } else if (action === "disconnect") {
+    await env.DB.prepare("UPDATE organizations SET stripe_account_id = NULL, stripe_charges_enabled = 0 WHERE id = ?").bind(org.id).run();
+    return Astro.redirect(url("/admin/payments?ok=Stripe+disconnected"), 303);
+  }
+}
+if (Astro.url.searchParams.get("return") || Astro.url.searchParams.get("refresh") || Astro.url.searchParams.get("check")) await refresh();
+const route = paymentRoute(env, org);
+const usesPlatform = org.id === 1 && !org.stripe_account_id;
+const fee = org.platform_fee_percent || org.platform_fee_fixed_pence
+  ? [org.platform_fee_percent ? `${org.platform_fee_percent}% of each order` : "", org.platform_fee_fixed_pence ? `${moneyExact(org.platform_fee_fixed_pence, org.currency)} per paid ticket` : ""].filter(Boolean).join(" + ")
+  : "None";
+---
+<Admin title="Payments" section="payments">
+  <div class="page-head"><div><h1 style="margin:0">Payments and payouts</h1><p>Where {org.name}'s ticket money goes.</p></div></div>
+  {error && <div class="notice bad">{error}</div>}
+  <div class="kpis">
+    <div class="stat"><span>Status</span><b style="font-size:18px">{route.mode === "stripe" ? "Taking payments" : route.mode === "demo" ? "Test mode" : "Not set up"}</b></div>
+    <div class="stat"><span>Paid into</span><b style="font-size:18px">{usesPlatform ? "Platform Stripe account" : org.stripe_account_id ? "Your Stripe account" : "Nothing yet"}</b></div>
+    <div class="stat"><span>Platform fee</span><b style="font-size:18px">{fee}</b></div>
+  </div>
+  <div class="grid-2">
+    <div class="card">
+      <h2>Stripe</h2>
+      {mode === "demo" && <div class="notice warn">The whole platform is in test mode (PAYMENTS_MODE=demo). Buyers see a pretend payment page.</div>}
+      {usesPlatform ? (
+        <p>The main company is paid through the platform's own Stripe account. You can still connect a separate one below.</p>
+      ) : org.stripe_account_id ? (
+        <p>Connected to Stripe account <code>{org.stripe_account_id}</code>. {org.stripe_charges_enabled ? <span class="pill good">Ready</span> : <span class="pill warn">Setup not finished</span>}</p>
+      ) : (
+        <p>Connect a Stripe account so ticket money goes straight to {org.name}. Stripe handles payouts, card security and tax forms. It takes about 5 minutes.</p>
+      )}
+      <form method="post" class="row">
+        <button class="btn" name="action" value="connect">{org.stripe_account_id ? (org.stripe_charges_enabled ? "Update Stripe details" : "Finish Stripe setup") : "Connect Stripe"}</button>
+        {org.stripe_account_id && <a class="btn secondary" href={url("/admin/payments?check=1")}>Check status</a>}
+        {org.stripe_account_id && <button class="btn ghost" name="action" value="disconnect" onclick="return confirm('Disconnect Stripe? Ticket sales will stop until it is reconnected.')">Disconnect</button>}
+      </form>
+    </div>
+    <div class="card">
+      <h2>How fees work</h2>
+      <ul class="small" style="padding-left:18px;margin:0">
+        <li>Stripe's card fee comes out of each payment (for UK cards, about 1.5% + 20p).</li>
+        <li>The platform fee, if any, is taken automatically from each order and the rest is paid to you.</li>
+        <li>You can add a booking fee per event to pass costs on to buyers (event details page).</li>
+        <li>Refunds from the dashboard refund the buyer in full, including the platform fee.</li>
+      </ul>
+    </div>
+  </div>
+</Admin>

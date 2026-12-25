@@ -1,26 +1,21 @@
 ---
 import Base from "../layouts/Base.astro";
-import { getEnv, brand } from "../lib/env";
-import { url, fmtDate, fmtTime, nowIso } from "../lib/util";
+import EventList from "../components/EventList.astro";
+import { getEnv } from "../lib/env";
+import { getOrg, orgForHost } from "../lib/org";
+import { nowIso } from "../lib/util";
 import type { EventRow } from "../lib/inventory";
+// A company with its own domain sees only its events here; otherwise this is the main company's list.
 const env = getEnv(Astro.locals);
+const org = (await orgForHost(env.DB, Astro.url.host)) || (await getOrg(env.DB, 1));
 const { results: events } = await env.DB.prepare(
-  "SELECT * FROM events WHERE status = 'published' AND COALESCE(ends_at, starts_at) > ? ORDER BY starts_at",
-).bind(nowIso()).all<EventRow>();
+  "SELECT * FROM events WHERE status = 'published' AND listed = 1 AND org_id = ? AND COALESCE(ends_at, starts_at) > ? ORDER BY starts_at",
+).bind(org?.id ?? 1, nowIso()).all<EventRow>();
+const name = org?.brand_name || org?.name || env.BRAND_NAME || "Tickets";
 ---
-<Base title={`${brand(env)} · Upcoming events`} brandName={brand(env)}>
+<Base title={`${name} · Upcoming events`} org={org} brandName={org?.id === 1 && !org.brand_name ? env.BRAND_NAME : undefined}>
   <main class="wrap">
     <h1>Upcoming events</h1>
-    {events.length === 0 && <p class="muted">Nothing on sale right now. Check back soon.</p>}
-    <div class="grid">
-      {events.map((e) => (
-        <a class="card" href={url(`/e/${e.slug}`)} style="text-decoration:none;color:inherit">
-          {e.image_url && <img src={e.image_url} alt="" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;margin-bottom:10px" />}
-          <h2 style="margin:0 0 4px">{e.name}</h2>
-          <p class="muted" style="margin:0">{fmtDate(e.starts_at)}, {fmtTime(e.starts_at)}</p>
-          {e.venue && <p class="muted" style="margin:0">{e.venue}</p>}
-        </a>
-      ))}
-    </div>
+    <EventList events={events} />
   </main>
 </Base>

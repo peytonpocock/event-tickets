@@ -1,0 +1,111 @@
+---
+import Admin from "../../layouts/Admin.astro";
+import { getEnv } from "../../lib/env";
+import { themeCss } from "../../lib/org";
+import { url, slugify, CURRENCIES, EMAIL_RE } from "../../lib/util";
+
+const env = getEnv(Astro.locals);
+const org = (Astro.locals as any).org;
+let error = "";
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  const s = (k: string) => String(f.get(k) ?? "").trim();
+  const n = (k: string) => s(k) || null;
+  const color = (k: string) => (/^#[0-9a-fA-F]{6}$/.test(s(k)) ? s(k) : null);
+  const httpsOrNull = (k: string) => (s(k) && /^https?:\/\//.test(s(k)) ? s(k).replace(/\/$/, "") : null);
+  const slug = slugify(s("slug") || s("name"));
+  if (!s("name")) error = "The company needs a name.";
+  else if (!slug) error = "The short name needs letters or numbers.";
+  else if (await env.DB.prepare("SELECT 1 FROM organizations WHERE slug = ? AND id <> ?").bind(slug, org.id).first()) error = "Another company already uses that short name.";
+  else if (s("support_email") && !EMAIL_RE.test(s("support_email"))) error = "The support email doesn't look right.";
+  else if (s("email_from") && !/<[^>]+@[^>]+>$|^[^\s@]+@[^\s@]+$/.test(s("email_from"))) error = "Sender should look like: Club Night <tickets@clubnight.com>";
+  if (!error) {
+    await env.DB.prepare(
+      `UPDATE organizations SET name = ?, slug = ?, brand_name = ?, logo_url = ?, accent_color = ?, bg_color = ?, panel_color = ?, text_color = ?,
+       font_family = ?, font_css_url = ?, support_email = ?, website_url = ?, public_url = ?, footer_text = ?, terms_url = ?, privacy_url = ?,
+       refund_policy = ?, email_from = ?, currency = ?, hide_powered_by = ? WHERE id = ?`,
+    ).bind(s("name"), slug, n("brand_name"), httpsOrNull("logo_url"), color("accent_color"), color("bg_color"), color("panel_color"), color("text_color"),
+      n("font_family"), httpsOrNull("font_css_url"), n("support_email"), httpsOrNull("website_url"), httpsOrNull("public_url"), n("footer_text"),
+      httpsOrNull("terms_url"), httpsOrNull("privacy_url"), n("refund_policy"), n("email_from"),
+      CURRENCIES.includes(s("currency")) ? s("currency") : "gbp", f.get("hide_powered_by") ? 1 : 0, org.id).run();
+    return Astro.redirect(url("/admin/company?ok=Saved"), 303);
+  }
+}
+const o = org;
+const platformAdmin = (Astro.locals as any).staff?.orgId == null;
+---
+<Admin title="Branding" section="brand">
+  <div class="page-head">
+    <div><h1 style="margin:0">Branding and company details</h1><p>How {o.name} appears to buyers on ticket pages, emails and tickets.</p></div>
+    <a class="btn secondary" href={url(o.id === 1 ? "/" : `/c/${o.slug}`)} target="_blank">View public page ↗</a>
+  </div>
+  {error && <div class="notice bad">{error}</div>}
+  <form method="post" class="grid-2" style="align-items:start">
+    <div class="stack">
+      <div class="card">
+        <h2>Company</h2>
+        <div class="fields">
+          <div class="field"><label>Company name</label><input name="name" value={o.name} required /></div>
+          <div class="field"><label>Short name (web address)</label><input name="slug" value={o.slug} /><div class="hint">Public event list at /c/{o.slug}</div></div>
+        </div>
+        <div class="field"><label>Name shown to buyers</label><input name="brand_name" value={o.brand_name ?? ""} placeholder={o.name} /></div>
+        <div class="fields">
+          <div class="field"><label>Support email</label><input name="support_email" type="email" value={o.support_email ?? ""} /><div class="hint">Buyers' replies go here.</div></div>
+          <div class="field"><label>Website</label><input name="website_url" value={o.website_url ?? ""} placeholder="https://" /></div>
+        </div>
+        <div class="field"><label>Currency</label><select name="currency">{CURRENCIES.map((c) => <option value={c} selected={c === o.currency}>{c.toUpperCase()}</option>)}</select><div class="hint">Used for new events.</div></div>
+      </div>
+      <div class="card">
+        <h2>Look and feel</h2>
+        <div class="field"><label>Logo image link</label><input name="logo_url" value={o.logo_url ?? ""} placeholder="https://…/logo.png" /><div class="hint">A wide logo on a transparent background works best, shown about 32px tall.</div></div>
+        <div class="fields">
+          <div class="field"><label>Accent (buttons)</label><input name="accent_color" type="color" value={o.accent_color || "#f6a623"} /></div>
+          <div class="field"><label>Background</label><input name="bg_color" type="color" value={o.bg_color || "#14102a"} /></div>
+          <div class="field"><label>Cards</label><input name="panel_color" type="color" value={o.panel_color || "#1f1940"} /></div>
+          <div class="field"><label>Text</label><input name="text_color" type="color" value={o.text_color || "#f4efe2"} /></div>
+        </div>
+        <div class="fields">
+          <div class="field"><label>Font</label><input name="font_family" value={o.font_family ?? ""} placeholder='"Space Grotesk", sans-serif' /></div>
+          <div class="field"><label>Font stylesheet link</label><input name="font_css_url" value={o.font_css_url ?? ""} placeholder="https://fonts.googleapis.com/css2?family=…" /></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>White label</h2>
+        <div class="field"><label>Own ticket site address</label><input name="public_url" value={o.public_url ?? ""} placeholder="https://tickets.yourcompany.com" />
+          <div class="hint">When this address points at the ticket app, its home page lists only this company's events, and emails and Stripe links use it.</div></div>
+        <div class="field"><label>Email sender</label><input name="email_from" value={o.email_from ?? ""} placeholder="Club Night <tickets@clubnight.com>" />
+          <div class="hint">The domain has to be verified in the platform's Resend account. Leave blank to send from the platform address under your name.</div></div>
+        <label class="check"><input type="checkbox" name="hide_powered_by" checked={!!o.hide_powered_by} disabled={!platformAdmin} /> Hide "Ticketing by" credit{!platformAdmin ? " (ask the platform to change this)" : ""}</label>
+        {!platformAdmin && o.hide_powered_by ? <input type="hidden" name="hide_powered_by" value="1" /> : null}
+      </div>
+      <div class="card">
+        <h2>Policies and footer</h2>
+        <div class="fields">
+          <div class="field"><label>Terms link</label><input name="terms_url" value={o.terms_url ?? ""} placeholder="https://" /></div>
+          <div class="field"><label>Privacy link</label><input name="privacy_url" value={o.privacy_url ?? ""} placeholder="https://" /></div>
+        </div>
+        <div class="field"><label>Refund policy (shown at checkout and in emails)</label><textarea name="refund_policy" rows="2">{o.refund_policy ?? ""}</textarea></div>
+        <div class="field"><label>Footer text</label><input name="footer_text" value={o.footer_text ?? ""} placeholder="© Club Night Ltd" /></div>
+      </div>
+      <div><button class="btn">Save changes</button></div>
+    </div>
+    <div class="card" style="position:sticky;top:16px">
+      <h2>Preview</h2>
+      <div style={`border-radius:12px;overflow:hidden;border:1px solid var(--line);background:${o.bg_color || "#14102a"};color:${o.text_color || "#f4efe2"};font-family:${o.font_family || "inherit"}`}>
+        <div style="padding:14px 16px;border-bottom:1px solid rgba(255,255,255,.12)">
+          {o.logo_url ? <img src={o.logo_url} alt="" style="height:26px" /> : <b style={`color:${o.accent_color || "#f6a623"};letter-spacing:2px;text-transform:uppercase;font-size:13px`}>{o.brand_name || o.name}</b>}
+        </div>
+        <div style="padding:16px">
+          <div style="font-size:22px;font-weight:800">Your event name</div>
+          <div style="opacity:.75;margin-bottom:12px">Saturday, 7pm · Your venue</div>
+          <div style={`background:${o.panel_color || "#1f1940"};border-radius:10px;padding:14px`}>
+            <div style="font-weight:700">General admission</div>
+            <div style="font-size:20px;font-weight:800;margin-bottom:10px">£10</div>
+            <div style={`background:${o.accent_color || "#f6a623"};color:#111;text-align:center;border-radius:8px;padding:10px;font-weight:700`}>Get tickets</div>
+          </div>
+        </div>
+      </div>
+      <p class="hint" style="margin-top:8px">Save to update the preview.</p>
+    </div>
+  </form>
+</Admin>

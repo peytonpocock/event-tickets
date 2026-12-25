@@ -5,7 +5,11 @@ import { hashPassword } from "../../lib/auth";
 import { url, EMAIL_RE, fmtDate } from "../../lib/util";
 
 const env = getEnv(Astro.locals);
+const org = (Astro.locals as any).org;
+const me = (Astro.locals as any).staff;
+const platformAdmin = me.orgId == null;
 let error = "";
+const mine = async (id: number) => !!(await env.DB.prepare(`SELECT 1 FROM staff WHERE id = ? AND (org_id = ?${platformAdmin ? " OR org_id IS NULL" : ""})`).bind(id, org.id).first());
 if (Astro.request.method === "POST") {
   const f = await Astro.request.formData();
   const s = (k: string) => String(f.get(k) ?? "").trim();
@@ -16,10 +20,13 @@ if (Astro.request.method === "POST") {
     else if (s("password").length < 8) error = "Passwords need at least 8 characters.";
     else {
       try {
-        await env.DB.prepare("INSERT INTO staff (email, name, role, password_hash) VALUES (?, ?, ?, ?)")
-          .bind(email, s("name"), s("role") === "admin" ? "admin" : "door", await hashPassword(s("password"))).run();
+        const platform = platformAdmin && s("role") === "platform";
+        await env.DB.prepare("INSERT INTO staff (email, name, role, password_hash, org_id) VALUES (?, ?, ?, ?, ?)")
+          .bind(email, s("name"), s("role") === "door" ? "door" : "admin", await hashPassword(s("password")), platform ? null : org.id).run();
       } catch { error = "Someone already has that email."; }
     }
+  } else if (!(await mine(Number(s("id"))))) {
+    error = "Not found.";
   } else if (action === "toggle") {
     await env.DB.prepare("UPDATE staff SET active = 1 - active WHERE id = ?").bind(Number(s("id"))).run();
   } else if (action === "password") {
@@ -30,19 +37,19 @@ if (Astro.request.method === "POST") {
   }
   if (!error) return Astro.redirect(url("/admin/staff?ok=Saved"), 303);
 }
-const { results: staff } = await env.DB.prepare("SELECT * FROM staff ORDER BY active DESC, name").all<any>();
+const { results: staff } = await env.DB.prepare(`SELECT * FROM staff WHERE org_id = ?${platformAdmin ? " OR org_id IS NULL" : ""} ORDER BY org_id IS NULL DESC, active DESC, name`).bind(org.id).all<any>();
 ---
-<Admin title="Team">
-  <h1>Team</h1>
+<Admin title="Team" section="team">
+  <div class="page-head"><div><h1 style="margin:0">Team</h1><p>People who can manage {org.name}'s events or work the door.</p></div></div>
   {error && <div class="notice bad">{error}</div>}
-  <p class="muted">Admins can do everything. Door accounts can only use the door scanner, for any event. The owner login comes from the ADMIN_EMAIL and ADMIN_PASSWORD settings{env.ADMIN_EMAIL ? ` (${env.ADMIN_EMAIL})` : ""}.</p>
+  <p class="muted">Admins manage everything for {org.name}. Door accounts can only use the door app for {org.name}'s events.{platformAdmin ? " Platform admins (you can add them here) can see every company." : ""}</p>
   <div class="grid-2">
     <form method="post" class="card">
       <h2>Add someone</h2>
       <div class="field"><label>Name</label><input name="name" required /></div>
       <div class="field"><label>Email</label><input name="email" type="email" required /></div>
       <div class="field"><label>Password (8+ characters)</label><input name="password" type="text" required minlength="8" autocomplete="new-password" /></div>
-      <div class="field"><label>Role</label><select name="role"><option value="door">Door team</option><option value="admin">Admin</option></select></div>
+      <div class="field"><label>Role</label><select name="role"><option value="door">Door team</option><option value="admin">Admin</option>{platformAdmin && <option value="platform">Platform admin (all companies)</option>}</select></div>
       <button class="btn" name="action" value="add">Add</button>
     </form>
     <div class="card table-wrap">
@@ -51,7 +58,7 @@ const { results: staff } = await env.DB.prepare("SELECT * FROM staff ORDER BY ac
         {staff.map((p) => (
           <tr style={p.active ? "" : "opacity:.5"}>
             <td>{p.name}<div class="tiny muted">{p.email}</div></td>
-            <td><span class={`pill ${p.role === "admin" ? "accent" : ""}`}>{p.role}</span></td>
+            <td><span class={`pill ${p.role === "admin" ? "accent" : ""}`}>{p.org_id == null ? "platform admin" : p.role}</span></td>
             <td class="small">{fmtDate(p.created_at)}</td>
             <td>
               <form method="post" class="row" style="gap:4px">

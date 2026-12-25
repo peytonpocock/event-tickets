@@ -3,8 +3,12 @@ import Base from "../layouts/Base.astro";
 import { getEnv, brand } from "../lib/env";
 import { sendTickets } from "../lib/orders";
 import { EMAIL_RE } from "../lib/util";
+import { getOrg, orgForHost } from "../lib/org";
 
 const env = getEnv(Astro.locals);
+const evSlug = Astro.url.searchParams.get("event");
+const evOrg = evSlug ? await env.DB.prepare("SELECT org_id FROM events WHERE slug = ?").bind(evSlug).first<{ org_id: number }>() : null;
+const org = (await orgForHost(env.DB, Astro.url.host)) || (await getOrg(env.DB, evOrg?.org_id ?? 1));
 let sent = false;
 if (Astro.request.method === "POST") {
   const f = await Astro.request.formData();
@@ -20,7 +24,7 @@ if (Astro.request.method === "POST") {
   sent = true; // same message either way, so this can't be used to check who has tickets
 }
 ---
-<Base title="Resend my tickets" brandName={brand(env)} noindex>
+<Base title="Resend my tickets" org={org} noindex>
   <main class="narrow">
     <h1>Resend my tickets</h1>
     {sent ? (

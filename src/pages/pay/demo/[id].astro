@@ -1,4 +1,5 @@
 ---
+import { getOrg } from "../../../lib/org";
 import Base from "../../../layouts/Base.astro";
 import { getEnv, brand, paymentsMode } from "../../../lib/env";
 import { loadEvent } from "../../../lib/inventory";
@@ -19,16 +20,17 @@ if (Astro.request.method === "POST") {
   return Astro.redirect(url(`/o/${order.public_id}?cancelled=1`), 303);
 }
 const ev = (await loadEvent(env.DB, { id: order.event_id }))!;
+const org = await getOrg(env.DB, ev.org_id);
 const items = await orderItems(env.DB, order.id);
 ---
-<Base title="Test payment" brandName={brand(env)} noindex>
+<Base title="Test payment" org={org} noindex>
   <main class="narrow">
     <div class="notice warn">Test mode. This stands in for Stripe's payment page. No money moves.</div>
     <div class="card">
-      <h1>Pay {moneyExact(order.total_pence)}</h1>
+      <h1>Pay {moneyExact(order.total_pence, ev.currency)}</h1>
       <p class="muted">{ev.name} · held until {fmtTime(order.hold_expires_at)}</p>
-      <ul>{items.map((it: any) => <li>{it.quantity} × {it.type_name} ({it.tier_name}) at {moneyExact(it.unit_price_pence)}</li>)}</ul>
-      {order.fee_pence > 0 && <p class="small">Includes {moneyExact(order.fee_pence)} booking fee.</p>}
+      <ul>{items.map((it: any) => <li>{it.quantity} × {it.type_name} ({it.tier_name}) at {moneyExact(it.unit_price_pence, ev.currency)}</li>)}</ul>
+      {order.fee_pence > 0 && <p class="small">Includes {moneyExact(order.fee_pence, ev.currency)} booking fee.</p>}
       <form method="post" class="row">
         <button class="btn" name="action" value="pay">Pay (test)</button>
         <button class="btn secondary" name="action" value="cancel">Cancel</button>

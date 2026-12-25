@@ -1,0 +1,21 @@
+---
+import Base from "../../layouts/Base.astro";
+import EventList from "../../components/EventList.astro";
+import { getEnv } from "../../lib/env";
+import { getOrgBySlug } from "../../lib/org";
+import { nowIso } from "../../lib/util";
+import type { EventRow } from "../../lib/inventory";
+// A company's public event list: /c/<company>
+const env = getEnv(Astro.locals);
+const org = await getOrgBySlug(env.DB, Astro.params.slug!);
+if (!org || !org.active) return new Response("Not found", { status: 404 });
+const { results: events } = await env.DB.prepare(
+  "SELECT * FROM events WHERE status = 'published' AND listed = 1 AND org_id = ? AND COALESCE(ends_at, starts_at) > ? ORDER BY starts_at",
+).bind(org.id, nowIso()).all<EventRow>();
+---
+<Base title={`${org.brand_name || org.name} · Events`} org={org}>
+  <main class="wrap">
+    <h1>Upcoming events</h1>
+    <EventList events={events} />
+  </main>
+</Base>

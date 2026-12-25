@@ -1,0 +1,29 @@
+---
+// Simple, crisp SVG bar chart with a y-axis and hover labels. No libraries.
+interface Props { points: { label: string; value: number; tip?: string }[]; height?: number; format?: (v: number) => string; every?: number }
+const { points, height = 200, format = (v: number) => String(v), every } = Astro.props;
+const W = 760, H = height, padL = 56, padB = 26, padT = 10;
+const max = Math.max(1, ...points.map((p) => p.value));
+const nice = (() => { const pow = 10 ** Math.floor(Math.log10(max)); const n = max / pow; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow; })();
+const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * nice);
+const plotW = W - padL - 8, plotH = H - padB - padT;
+const bw = points.length ? plotW / points.length : 0;
+const y = (v: number) => padT + plotH - (v / nice) * plotH;
+const step = every || Math.max(1, Math.ceil(points.length / 8));
+---
+<svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" style="display:block;overflow:visible">
+  {ticks.map((t) => (
+    <g>
+      <line x1={padL} x2={W - 8} y1={y(t)} y2={y(t)} stroke="#eaecf0" stroke-dasharray={t === 0 ? "" : "3 3"} />
+      <text x={padL - 8} y={y(t) + 4} text-anchor="end" font-size="11" fill="#98a2b3">{format(t)}</text>
+    </g>
+  ))}
+  {points.map((p, i) => (
+    <g>
+      <rect x={padL + i * bw + bw * 0.18} y={y(p.value)} width={Math.max(1, bw * 0.64)} height={Math.max(0, padT + plotH - y(p.value))} rx="3" fill="var(--accent)" opacity={p.value ? 1 : 0.15}>
+        <title>{p.tip || `${p.label}: ${format(p.value)}`}</title>
+      </rect>
+      {i % step === 0 && <text x={padL + i * bw + bw / 2} y={H - 8} text-anchor="middle" font-size="11" fill="#98a2b3">{p.label}</text>}
+    </g>
+  ))}
+</svg>

@@ -52,9 +52,11 @@ const items = await orderItems(env.DB, id);
 const tickets = await orderTickets(env.DB, id);
 const emails = (await env.DB.prepare("SELECT * FROM email_log WHERE order_id = ? ORDER BY id DESC LIMIT 10").bind(id).all<any>()).results;
 const promo = order.promo_code_id ? await env.DB.prepare("SELECT code FROM promo_codes WHERE id = ?").bind(order.promo_code_id).first<{ code: string }>() : null;
+let answers: Record<string, string> = {};
+try { answers = order.answers ? JSON.parse(order.answers) : {}; } catch {}
 const canRefund = order.status === "paid" && order.total_pence > 0 && !!order.stripe_payment_intent;
 ---
-<Admin title={`Order ${order.public_id}`}>
+<Admin title={`Order ${order.public_id}`} section="orders">
   <div class="small muted"><a href={url(`/admin/events/${ev.id}/orders`)}>{ev.name} orders</a> /</div>
   <div class="spread"><h1 style="margin:0">{order.name}</h1><span class={`pill ${STATUS_PILL[order.status] || ""}`}>{order.status}</span></div>
   <p class="muted">Order {order.public_id} · {order.source === "comp" ? "Guest list" : "Online"} · created {fmtDateTime(order.created_at)}{order.paid_at ? `, paid ${fmtDateTime(order.paid_at)}` : ""}</p>
@@ -66,7 +68,7 @@ const canRefund = order.status === "paid" && order.total_pence > 0 && !!order.st
         {tickets.map((t: any) => (
           <tr>
             <td><a href={url(`/t/${t.code}`)} target="_blank" style="font-family:monospace">{t.code}</a></td>
-            <td>{t.type_name}<div class="tiny muted">{t.tier_name || "Guest list"}</div></td>
+            <td>{t.type_name}<div class="tiny muted">{t.tier_name || "Guest list"}{t.holder_name ? ` · ${t.holder_name}` : ""}</div></td>
             <td>{t.status === "void" ? <span class="pill bad">void</span> : t.checked_in_at ? <span class="pill good">in {fmtDateTime(t.checked_in_at)}</span> : <span class="pill">not in yet</span>}
               {t.checked_in_by && <div class="tiny muted">by {t.checked_in_by}</div>}</td>
             <td>
@@ -83,10 +85,10 @@ const canRefund = order.status === "paid" && order.total_pence > 0 && !!order.st
       </table>
       <h3 style="margin-top:16px">Payment</h3>
       <table class="data">
-        {items.map((it: any) => <tr><td>{it.quantity} × {it.type_name} ({it.tier_name || "guest list"}) at {moneyExact(it.unit_price_pence)}</td><td class="num">{moneyExact(it.quantity * it.unit_price_pence)}</td></tr>)}
-        {order.discount_pence > 0 && <tr><td>Discount{promo ? ` (${promo.code})` : ""}, already taken off above</td><td class="num">−{moneyExact(order.discount_pence)}</td></tr>}
-        {order.fee_pence > 0 && <tr><td>Booking fee</td><td class="num">{moneyExact(order.fee_pence)}</td></tr>}
-        <tr><td><b>Total</b></td><td class="num"><b>{moneyExact(order.total_pence)}</b></td></tr>
+        {items.map((it: any) => <tr><td>{it.quantity} × {it.type_name} ({it.tier_name || "guest list"}) at {moneyExact(it.unit_price_pence, ev.currency)}</td><td class="num">{moneyExact(it.quantity * it.unit_price_pence, ev.currency)}</td></tr>)}
+        {order.discount_pence > 0 && <tr><td>Discount{promo ? ` (${promo.code})` : ""}, already taken off above</td><td class="num">−{moneyExact(order.discount_pence, ev.currency)}</td></tr>}
+        {order.fee_pence > 0 && <tr><td>Booking fee</td><td class="num">{moneyExact(order.fee_pence, ev.currency)}</td></tr>}
+        <tr><td><b>Total</b></td><td class="num"><b>{moneyExact(order.total_pence, ev.currency)}</b></td></tr>
       </table>
       {order.stripe_payment_intent && (
         <p class="small muted" style="margin-top:8px">Stripe payment {order.stripe_payment_intent.startsWith("demo_") ? "(test mode)" : <a href={`https://dashboard.stripe.com/payments/${order.stripe_payment_intent}`} target="_blank">{order.stripe_payment_intent}</a>}</p>
@@ -102,10 +104,16 @@ const canRefund = order.status === "paid" && order.total_pence > 0 && !!order.st
         <button class="btn small" name="action" value="update">Save</button>
       </form>
       <div class="card">
+        {Object.keys(answers).length > 0 && (
+          <>
+            <h2>Checkout answers</h2>
+            <table class="data" style="margin-bottom:14px">{Object.entries(answers).map(([k, v]) => <tr><td class="muted small">{k}</td><td>{v}</td></tr>)}</table>
+          </>
+        )}
         <h2>Actions</h2>
         <form method="post" class="row">
           {(order.status === "paid" || order.status === "comp") && <button class="btn secondary small" name="action" value="resend">Resend tickets email</button>}
-          {canRefund && <button class="btn danger small" name="action" value="refund" onclick="return confirm('Refund the full amount through Stripe and void the tickets?')">Refund {moneyExact(order.total_pence)}</button>}
+          {canRefund && <button class="btn danger small" name="action" value="refund" onclick="return confirm('Refund the full amount through Stripe and void the tickets?')">Refund {moneyExact(order.total_pence, ev.currency)}</button>}
           {(order.status === "paid" || order.status === "comp") && <button class="btn secondary small" name="action" value="cancel" onclick="return confirm('Void the tickets without refunding?')">Cancel without refund</button>}
         </form>
         {canRefund && paymentsMode(env) !== "stripe" && <p class="hint">Stripe isn't connected here, so refunds will only be recorded.</p>}

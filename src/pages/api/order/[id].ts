@@ -13,7 +13,7 @@ export const GET: APIRoute = async ({ params, locals, request }) => {
   if (order.status === "pending" && order.stripe_session_id && paymentsMode(env) === "stripe") {
     // Belt and braces in case the webhook is slow or misconfigured.
     try {
-      const s = await getCheckoutSession(env, order.stripe_session_id);
+      const s = await getCheckoutSession(env, order.stripe_session_id, order.stripe_account_id);
       if (s.payment_status === "paid") {
         await markPaid(env, order, s.payment_intent, request);
         order = (await getOrderByPublic(env.DB, params.id!))!;

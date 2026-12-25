@@ -1,4 +1,5 @@
 ---
+import { getOrg } from "../../lib/org";
 import Base from "../../layouts/Base.astro";
 import { getEnv, brand } from "../../lib/env";
 import { loadEvent } from "../../lib/inventory";
@@ -8,13 +9,14 @@ import { url, absUrl, fmtDate, fmtTime, fmtDateTime } from "../../lib/util";
 const env = getEnv(Astro.locals);
 const code = String(Astro.params.code || "").toUpperCase();
 const t = await env.DB.prepare(
-  `SELECT k.*, y.name AS type_name, o.public_id, o.name AS holder FROM tickets k JOIN ticket_types y ON y.id = k.ticket_type_id
+  `SELECT k.*, y.name AS type_name, y.admits, o.public_id, o.name AS holder FROM tickets k JOIN ticket_types y ON y.id = k.ticket_type_id
    JOIN orders o ON o.id = k.order_id WHERE k.code = ?`,
 ).bind(code).first<any>();
 if (!t) return new Response("Ticket not found", { status: 404 });
 const ev = (await loadEvent(env.DB, { id: t.event_id }))!;
+const org = await getOrg(env.DB, ev.org_id);
 ---
-<Base title={`Ticket · ${ev.name}`} brandName={brand(env)} noindex>
+<Base title={`Ticket · ${ev.name}`} org={org} noindex>
   <main class="narrow">
     <div class={`ticket ${t.status === "void" ? "void" : ""}`}>
       <div style="font-weight:800;font-size:22px">{ev.name}</div>
@@ -22,7 +24,7 @@ const ev = (await loadEvent(env.DB, { id: t.event_id }))!;
       <div style="font-weight:700;margin-top:8px">{t.type_name}</div>
       <div class="qr" set:html={qrSvg(absUrl(env, Astro.request, `/t/${t.code}`))} />
       <div class="code">{t.code}</div>
-      <div class="small">{t.holder}</div>
+      <div class="small">{t.holder_name || t.holder}{t.admits > 1 ? ` · admits ${t.admits}` : ""}</div>
       {t.checked_in_at && <div class="small" style="color:#a33">Checked in {fmtDateTime(t.checked_in_at)}</div>}
     </div>
     <p style="text-align:center;margin-top:16px"><a href={url(`/o/${t.public_id}`)}>See the whole order</a></p>

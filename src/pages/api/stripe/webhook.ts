@@ -33,6 +33,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
         }
         break;
       }
+      case "account.updated": {
+        // A company finished (or changed) its Stripe Connect setup.
+        if (obj.id) await env.DB.prepare("UPDATE organizations SET stripe_charges_enabled = ? WHERE stripe_account_id = ?").bind(obj.charges_enabled ? 1 : 0, obj.id).run();
+        break;
+      }
       case "charge.refunded": {
         // Refunds made in the Stripe dashboard: void the tickets too.
         const pi = obj.payment_intent;

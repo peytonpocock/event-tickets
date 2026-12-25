@@ -1,5 +1,6 @@
 import { defineMiddleware } from "astro:middleware";
-import { getStaff } from "./lib/auth";
+import { getStaff, currentOrgId, setCurrentOrg } from "./lib/auth";
+import { getOrg } from "./lib/org";
 import { BASE, url } from "./lib/util";
 import { expireStale } from "./lib/orders";
 
@@ -16,7 +17,26 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     const staff = await getStaff(env, ctx.cookies);
     if (!staff) return ctx.redirect(url(`/admin/login?next=${encodeURIComponent(ctx.url.pathname + ctx.url.search)}`));
     if (staff.role !== "admin") return ctx.redirect(url("/door"));
+    let orgId = currentOrgId(staff, ctx.cookies);
+
+    // Keep each company's data to itself. Platform admins jump to the company that owns the page.
+    let owner: number | null = null;
+    const ev = /^\/admin\/events\/(\d+)/.exec(path);
+    const od = /^\/admin\/orders\/(\d+)/.exec(path);
+    if (ev) owner = (await env.DB.prepare("SELECT org_id FROM events WHERE id = ?").bind(Number(ev[1])).first())?.org_id ?? null;
+    if (od) owner = (await env.DB.prepare("SELECT e.org_id FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = ?").bind(Number(od[1])).first())?.org_id ?? null;
+    if (owner != null && owner !== orgId) {
+      if (staff.orgId != null) return new Response("Not found", { status: 404 });
+      orgId = owner;
+      setCurrentOrg(ctx.cookies, owner);
+    }
+    if (path.startsWith("/admin/companies") && staff.orgId != null) return new Response("Not found", { status: 404 });
+
+    let org = await getOrg(env.DB, orgId);
+    if (!org) { org = await getOrg(env.DB, 1); orgId = 1; }
     (ctx.locals as any).staff = staff;
+    (ctx.locals as any).orgId = orgId;
+    (ctx.locals as any).org = org;
   }
   const res = await next();
   if (path.startsWith("/admin") || path.startsWith("/door") || path.startsWith("/api/door")) {

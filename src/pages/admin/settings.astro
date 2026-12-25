@@ -4,6 +4,7 @@ import { getEnv, paymentsMode, brand } from "../../lib/env";
 import { absUrl, fmtDateTime } from "../../lib/util";
 
 const env = getEnv(Astro.locals);
+if ((Astro.locals as any).staff?.orgId != null) return new Response("Not found", { status: 404 });
 const mode = paymentsMode(env);
 const webhook = absUrl(env, Astro.request, "/api/stripe/webhook");
 const testKey = (env.STRIPE_SECRET_KEY || "").startsWith("sk_test_") || (env.STRIPE_SECRET_KEY || "").startsWith("rk_test_");
@@ -14,11 +15,12 @@ const items = [
   { name: "Public address", ok: !!env.PUBLIC_URL, detail: `PUBLIC_URL, e.g. https://peyton.media/tickets${env.PUBLIC_URL ? ` (now ${env.PUBLIC_URL})` : ""}` },
   { name: "Payments", ok: mode === "stripe", detail: mode === "stripe" ? (testKey ? "Stripe in TEST mode (sk_test_ key)" : "Stripe LIVE") : mode === "demo" ? "Pretend payments (PAYMENTS_MODE=demo)" : "STRIPE_SECRET_KEY not set" },
   { name: "Stripe webhook", ok: !!env.STRIPE_WEBHOOK_SECRET, detail: "STRIPE_WEBHOOK_SECRET (whsec_...)" },
+  { name: "Stripe Connect webhook", ok: !!env.STRIPE_CONNECT_WEBHOOK_SECRET, detail: "STRIPE_CONNECT_WEBHOOK_SECRET, needed once other companies take payments" },
   { name: "Ticket emails", ok: !!(env.RESEND_API_KEY && env.EMAIL_FROM), detail: `RESEND_API_KEY and EMAIL_FROM${env.EMAIL_FROM ? ` (from ${env.EMAIL_FROM})` : ""}` },
 ];
 ---
-<Admin title="Setup">
-  <h1>Setup</h1>
+<Admin title="Platform setup" section="setup">
+  <div class="page-head"><div><h1 style="margin:0">Platform setup</h1><p>Keys and services shared by every company.</p></div></div>
   <p class="muted">These are set as environment variables in Webflow Cloud (your app, then Environment variables). Mark the keys and passwords as secret. Brand name shown to buyers: <b>{brand(env)}</b> (BRAND_NAME).</p>
   <div class="card table-wrap">
     <table class="data">
@@ -30,6 +32,7 @@ const items = [
     <p class="small">In Stripe, go to Developers, Webhooks, Add endpoint. Use this URL:</p>
     <p><code style="user-select:all">{webhook}</code></p>
     <p class="small">Events to send: <code>checkout.session.completed</code>, <code>checkout.session.async_payment_succeeded</code>, <code>checkout.session.expired</code>, <code>charge.refunded</code>. Then copy its signing secret into STRIPE_WEBHOOK_SECRET.</p>
+    <p class="small">For other companies (Stripe Connect), add a second endpoint with the same URL but "Events on connected accounts" selected, with the same events plus <code>account.updated</code>, and put its secret in STRIPE_CONNECT_WEBHOOK_SECRET. Turn on Connect in your Stripe dashboard first.</p>
   </div>
   <div class="card table-wrap" style="margin-top:16px">
     <h2>Recent emails</h2>

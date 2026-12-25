@@ -39,7 +39,7 @@ p { margin: 0 0 1em; }
 
 label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 4px; }
 input, select, textarea {
-  width: 100%; font: inherit; color: var(--text); background: #120e26; border: 1px solid var(--line);
+  width: 100%; font: inherit; color: var(--text); background: color-mix(in srgb, var(--bg) 80%, black); border: 1px solid var(--line);
   border-radius: 8px; padding: 10px 12px;
 }
 input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--accent); }
@@ -131,3 +131,10 @@ details.box > summary { cursor: pointer; font-weight: 700; }
 .tier-row { display: grid; grid-template-columns: 1.4fr .7fr .7fr 1.3fr 1.3fr .5fr .9fr auto; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 [hidden] { display: none !important; }
 .chart > div { max-width: 48px; }
+.event-card { display: block; text-decoration: none; color: inherit; }
+.event-card img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; margin-bottom: 10px; }
+.event-card h2 { margin: 0 0 4px; }
+.event-card p { margin: 0; }
+
+input::placeholder { text-transform: none; }
+details.more > summary { cursor: pointer; color: var(--accent); font-size: 13px; margin: 2px 0 10px; }

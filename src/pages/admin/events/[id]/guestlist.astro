@@ -10,7 +10,7 @@ const id = Number(Astro.params.id);
 const ev = await loadEvent(env.DB, { id });
 if (!ev) return new Response("Not found", { status: 404 });
 const { results } = await env.DB.prepare(
-  `SELECT o.name, o.email, o.public_id, o.source, t.name AS type, k.code, k.checked_in_at
+  `SELECT COALESCE(k.holder_name, o.name) AS holder, o.name, o.email, o.public_id, o.source, t.name AS type, k.code, k.checked_in_at
    FROM tickets k JOIN orders o ON o.id = k.order_id JOIN ticket_types t ON t.id = k.ticket_type_id
    WHERE k.event_id = ? AND k.status = 'valid' ORDER BY o.id, k.id`,
 ).bind(id).all<any>();
@@ -34,7 +34,7 @@ const rows = [...groups.values()].sort((a, b) => surname(a[0].name).localeCompar
           <td>{g.map(() => "☐").join(" ")}</td>
           <td><b>{g[0].name}</b>{g[0].source === "comp" && " (guest list)"}</td>
           <td>{g.length} × {[...new Set(g.map((x) => x.type))].join(", ")}</td>
-          <td style="font-family:monospace;font-size:12px">{g.map((x) => x.code + (x.checked_in_at ? " (in)" : "")).join(" ")}</td>
+          <td style="font-family:monospace;font-size:12px">{g.map((x) => x.code + (x.holder !== x.name ? ` ${x.holder}` : "") + (x.checked_in_at ? " (in)" : "")).join(", ")}</td>
           <td class="small">{g[0].public_id}</td>
         </tr>
       ))}

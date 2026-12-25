@@ -66,6 +66,7 @@ export interface Session {
   name: string;
   email: string;
   role: "admin" | "door";
+  orgId: number | null;  // null = platform admin (every company)
   exp: number;
 }
 export interface DoorPinSession {
@@ -99,9 +100,12 @@ export async function getStaff(env: Env, cookies: AstroCookies): Promise<Session
   const s = await unsign<Session>(env, cookies.get(COOKIE)?.value);
   if (!s || s.kind !== "staff") return null;
   if (s.sid > 0) {
-    const row = await env.DB.prepare("SELECT role, active FROM staff WHERE id = ?").bind(s.sid).first<any>();
+    const row = await env.DB.prepare("SELECT role, active, org_id FROM staff WHERE id = ?").bind(s.sid).first<any>();
     if (!row || !row.active) return null;
     s.role = row.role;
+    s.orgId = row.org_id ?? null;
+  } else {
+    s.orgId = null;
   }
   return s;
 }
@@ -113,7 +117,11 @@ export async function getDoorPin(env: Env, cookies: AstroCookies): Promise<DoorP
 /** Who is allowed to work the door for this event, or null. */
 export async function doorAccess(env: Env, cookies: AstroCookies, eventId: number) {
   const staff = await getStaff(env, cookies);
-  if (staff) return { name: staff.name, staff };
+  if (staff) {
+    if (staff.orgId == null) return { name: staff.name, staff };
+    const ev = await env.DB.prepare("SELECT org_id FROM events WHERE id = ?").bind(eventId).first<{ org_id: number }>();
+    if (ev && ev.org_id === staff.orgId) return { name: staff.name, staff };
+  }
   const pin = await getDoorPin(env, cookies);
   if (pin && pin.eventId === eventId) return { name: pin.name, staff: null };
   return null;
@@ -123,11 +131,22 @@ export async function login(env: Env, email: string, password: string) {
   email = email.trim().toLowerCase();
   if (env.ADMIN_EMAIL && env.ADMIN_PASSWORD && email === env.ADMIN_EMAIL.trim().toLowerCase()) {
     if (timingSafeEqual(password, env.ADMIN_PASSWORD)) {
-      return { sid: 0, name: "Owner", email, role: "admin" as const };
+      return { sid: 0, name: "Owner", email, role: "admin" as const, orgId: null };
     }
     return null;
   }
   const row = await env.DB.prepare("SELECT * FROM staff WHERE email = ? AND active = 1").bind(email).first<any>();
   if (!row || !(await verifyPassword(password, row.password_hash))) return null;
-  return { sid: row.id as number, name: row.name as string, email, role: row.role as "admin" | "door" };
+  return { sid: row.id as number, name: row.name as string, email, role: row.role as "admin" | "door", orgId: (row.org_id ?? null) as number | null };
+}
+
+const ORG_COOKIE = "tix_org";
+/** Which company an admin is working in. Company staff are fixed to theirs; platform admins can switch. */
+export function currentOrgId(staff: Session, cookies: AstroCookies) {
+  if (staff.orgId != null) return staff.orgId;
+  const v = Number(cookies.get(ORG_COOKIE)?.value || 1);
+  return Number.isFinite(v) && v > 0 ? v : 1;
+}
+export function setCurrentOrg(cookies: AstroCookies, orgId: number) {
+  cookies.set(ORG_COOKIE, String(orgId), { httpOnly: true, secure: true, sameSite: "strict", path: cookiePath(), maxAge: 365 * 86400 });
 }

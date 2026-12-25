@@ -1,8 +1,13 @@
 ---
 import "../styles/app.css";
 import { url } from "../lib/util";
-interface Props { title: string; description?: string; image?: string | null; noindex?: boolean; head?: boolean; brandName?: string }
-const { title, description, image, noindex, head = true, brandName = "Tickets" } = Astro.props;
+import { themeCss, type Org } from "../lib/org";
+interface Props { title: string; description?: string; image?: string | null; noindex?: boolean; head?: boolean; brandName?: string; org?: Org | null; bodyClass?: string; homeHref?: string }
+const { title, description, image, noindex, head = true, brandName, org, bodyClass, homeHref } = Astro.props;
+const name = brandName || org?.brand_name || org?.name || "Tickets";
+const css = themeCss(org ?? null);
+const platform = (Astro.locals as any).runtime?.env?.PLATFORM_NAME || "peyton.media";
+const home = homeHref || (org && org.id !== 1 ? url(`/c/${org.slug}`) : url("/"));
 ---
 <!doctype html>
 <html lang="en-GB">
@@ -13,21 +18,38 @@ const { title, description, image, noindex, head = true, brandName = "Tickets" }
   {description && <meta name="description" content={description} />}
   {description && <meta property="og:description" content={description} />}
   <meta property="og:title" content={title} />
+  <meta property="og:site_name" content={name} />
   {image && <meta property="og:image" content={image} />}
   {noindex && <meta name="robots" content="noindex" />}
-  <meta name="theme-color" content="#14102a" />
+  <meta name="theme-color" content={org?.bg_color || "#14102a"} />
+  {org?.font_css_url && /^https:\/\//.test(org.font_css_url) && <link rel="stylesheet" href={org.font_css_url} />}
+  {css && <style set:html={css} />}
   <slot name="head" />
 </head>
-<body>
+<body class={bodyClass}>
   {head && (
     <header class="site-head no-print">
       <div class="wrap spread">
-        <a class="brand" href={url("/")}>{brandName}</a>
+        <a class="brand" href={home}>
+          {org?.logo_url ? <img src={org.logo_url} alt={name} style="height:32px;display:block" /> : name}
+        </a>
         <slot name="nav" />
       </div>
     </header>
   )}
   <slot />
-  <footer class="site-foot no-print"><slot name="foot" /></footer>
+  <footer class="site-foot no-print">
+    <slot name="foot" />
+    {org && (
+      <div class="row" style="justify-content:center;gap:14px">
+        {org.footer_text && <span>{org.footer_text}</span>}
+        {org.support_email && <a href={`mailto:${org.support_email}`}>{org.support_email}</a>}
+        {org.website_url && <a href={org.website_url}>Website</a>}
+        {org.terms_url && <a href={org.terms_url}>Terms</a>}
+        {org.privacy_url && <a href={org.privacy_url}>Privacy</a>}
+      </div>
+    )}
+    {org && !org.hide_powered_by && <div class="tiny" style="margin-top:8px;opacity:.7">Ticketing by {platform}</div>}
+  </footer>
 </body>
 </html>

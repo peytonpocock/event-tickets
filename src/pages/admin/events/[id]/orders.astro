@@ -44,7 +44,7 @@ const statuses = [["done", "Paid, guest list and refunded"], ["paid", "Paid"], [
           <td><a href={url(`/admin/orders/${o.id}`)}>{o.public_id}</a></td>
           <td>{o.name}</td><td class="small">{o.email}</td>
           <td class="num">{o.qty}</td>
-          <td class="num">{money(o.total_pence)}{o.promo ? <div class="tiny muted">{o.promo}</div> : null}</td>
+          <td class="num">{money(o.total_pence, ev.currency)}{o.promo ? <div class="tiny muted">{o.promo}</div> : null}</td>
           <td><span class={`pill ${STATUS_PILL[o.status] || ""}`}>{o.status}</span></td>
           <td class="small">{fmtDateTime(o.paid_at || o.created_at)}</td>
           <td class="num">{o.checked}/{o.qty}</td>

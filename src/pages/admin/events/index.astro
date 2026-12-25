@@ -1,0 +1,54 @@
+---
+import Admin from "../../../layouts/Admin.astro";
+import { getEnv } from "../../../lib/env";
+import { eventStats } from "../../../lib/admin";
+import { url, moneyExact, fmtDate, fmtTime } from "../../../lib/util";
+import type { EventRow } from "../../../lib/inventory";
+
+const env = getEnv(Astro.locals);
+const org = (Astro.locals as any).org;
+const view = Astro.url.searchParams.get("view") || "upcoming";
+const q = (Astro.url.searchParams.get("q") || "").trim();
+const where = {
+  upcoming: "AND status <> 'archived' AND COALESCE(ends_at, starts_at) > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')",
+  past: "AND status <> 'archived' AND COALESCE(ends_at, starts_at) <= strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')",
+  drafts: "AND status = 'draft'",
+  archived: "AND status = 'archived'",
+}[view] || "";
+const { results: events } = await env.DB.prepare(
+  `SELECT * FROM events WHERE org_id = ? ${where} ${q ? "AND (name LIKE ? OR venue LIKE ?)" : ""} ORDER BY starts_at ${view === "upcoming" || view === "drafts" ? "ASC" : "DESC"} LIMIT 200`,
+).bind(org.id, ...(q ? [`%${q}%`, `%${q}%`] : [])).all<EventRow>();
+const stats = await Promise.all(events.map((e) => eventStats(env.DB, e.id)));
+const views = [["upcoming", "Upcoming"], ["drafts", "Drafts"], ["past", "Past"], ["archived", "Archived"]];
+---
+<Admin title="Events" section="events">
+  <div class="page-head">
+    <div><h1 style="margin:0">Events</h1><p>Create events, set up tickets and track sales.</p></div>
+    <a class="btn" href={url("/admin/events/new")}>+ New event</a>
+  </div>
+  <div class="spread" style="margin-bottom:12px">
+    <nav class="admin-nav" style="margin:0;border:0">{views.map(([v, l]) => <a href={url(`/admin/events?view=${v}`)} class={view === v ? "on" : ""}>{l}</a>)}</nav>
+    <form class="row"><input type="hidden" name="view" value={view} /><input name="q" value={q} placeholder="Search events" style="width:220px" /></form>
+  </div>
+  <div class="card table-wrap" style="padding:0">
+    {events.length === 0 ? <div class="empty">No events here yet. <a href={url("/admin/events/new")}>Create an event</a></div> : (
+      <table class="data">
+        <tr><th>Event</th><th>Date</th><th>Status</th><th>Tickets</th><th class="num">Gross</th><th class="num">Checked in</th></tr>
+        {events.map((e, i) => {
+          const s = stats[i]; const issued = s.sold + s.comps;
+          const pct = e.capacity ? Math.min(100, Math.round((issued / e.capacity) * 100)) : null;
+          return (
+            <tr>
+              <td>{e.image_url ? <img src={e.image_url} alt="" style="width:40px;height:40px;object-fit:cover;border-radius:6px;float:left;margin-right:10px" /> : null}<a href={url(`/admin/events/${e.id}`)}><b>{e.name}</b></a><div class="tiny muted">{e.venue}</div></td>
+              <td class="small">{fmtDate(e.starts_at)}<div class="tiny muted">{fmtTime(e.starts_at)}</div></td>
+              <td><span class={`pill ${e.status === "published" ? "good" : e.status === "draft" ? "warn" : ""}`}>{e.status === "published" ? "Live" : e.status === "draft" ? "Draft" : "Archived"}</span></td>
+              <td style="min-width:140px">{issued}{e.capacity ? ` / ${e.capacity}` : ""}{pct != null && <div class="bar" style="margin-top:4px"><i style={`width:${pct}%`}></i></div>}{s.held ? <div class="tiny muted">{s.held} in checkout</div> : null}</td>
+              <td class="num">{moneyExact(s.revenue, e.currency)}</td>
+              <td class="num">{s.checkedIn} / {s.validTickets}</td>
+            </tr>
+          );
+        })}
+      </table>
+    )}
+  </div>
+</Admin>

@@ -13,14 +13,28 @@ export const TZ = "Europe/London";
 export const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 export const isoIn = (ms: number) => new Date(Date.now() + ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-export function money(pence: number | null | undefined) {
+const fmtCache = new Map<string, Intl.NumberFormat>();
+function nf(currency: string, whole: boolean) {
+  const k = currency + whole;
+  if (!fmtCache.has(k)) {
+    try {
+      fmtCache.set(k, new Intl.NumberFormat("en-GB", { style: "currency", currency: currency.toUpperCase(), minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 }));
+    } catch {
+      fmtCache.set(k, new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: whole ? 0 : 2 }));
+    }
+  }
+  return fmtCache.get(k)!;
+}
+/** Short price for buyers: "£3", "£12.50", "Free". Amounts are in the smallest unit (pence/cents). */
+export function money(pence: number | null | undefined, currency = "gbp") {
   const p = Number(pence || 0);
   if (p === 0) return "Free";
-  return "£" + (p / 100).toFixed(p % 100 === 0 ? 0 : 2);
+  return nf(currency, p % 100 === 0).format(p / 100);
 }
-export function moneyExact(pence: number | null | undefined) {
-  return "£" + (Number(pence || 0) / 100).toFixed(2);
+export function moneyExact(pence: number | null | undefined, currency = "gbp") {
+  return nf(currency, false).format(Number(pence || 0) / 100);
 }
+export const CURRENCIES = ["gbp", "eur", "usd", "aud", "cad", "nzd", "chf", "sek", "nok", "dkk"];
 
 export function fmtDate(iso: string | null | undefined, opts: Intl.DateTimeFormatOptions = {}) {
   if (!iso) return "";

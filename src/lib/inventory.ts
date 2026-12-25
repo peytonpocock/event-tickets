@@ -9,10 +9,14 @@ export interface EventRow {
   max_per_order: number; hold_minutes: number; booking_fee_pence: number;
   queue_enabled: number; queue_concurrency: number; queue_window_minutes: number;
   waitlist_enabled: number; door_pin_hash: string | null;
+  org_id: number; currency: string; booking_fee_percent: number; phone_mode: string; questions: string | null;
+  terms_text: string | null; require_terms: number; show_remaining: number; listed: number;
 }
 export interface TypeRow {
   id: number; event_id: number; name: string; description: string | null;
   capacity: number | null; max_per_order: number | null; sort: number; hidden: number;
+  min_per_order: number | null; access_code: string | null; sale_starts_at: string | null; sale_ends_at: string | null;
+  names_required: number; admits: number;
 }
 export interface TierRow {
   id: number; ticket_type_id: number; name: string; price_pence: number;
@@ -27,6 +31,8 @@ export interface TypeView extends TypeRow {
   current: TierView | null;   // tier selling right now
   available: number;          // how many can be bought right now (capped by every limit)
   maxPerOrder: number;
+  minPerOrder: number;
+  locked: boolean;            // needs an access code the buyer hasn't entered
   state: "on_sale" | "sold_out" | "not_yet" | "ended";
 }
 export interface Counts { event: number; byType: Map<number, number>; byTier: Map<number, number>; }
@@ -83,7 +89,8 @@ const minNullable = (...xs: (number | null)[]) => {
 };
 
 /** Works out what is on sale right now for every ticket type. */
-export function buildAvailability(ev: EventRow, types: TypeRow[], tiers: TierRow[], counts: Counts, now = nowIso()): TypeView[] {
+export function buildAvailability(ev: EventRow, types: TypeRow[], tiers: TierRow[], counts: Counts, now = nowIso(), codes: string[] = []): TypeView[] {
+  const unlocked = new Set(codes.map((c) => c.trim().toUpperCase()).filter(Boolean));
   const evRemaining = ev.capacity != null ? Math.max(0, ev.capacity - counts.event) : null;
   const saleState = eventSaleState(ev, now);
   return types.map((t) => {
@@ -112,20 +119,26 @@ export function buildAvailability(ev: EventRow, types: TypeRow[], tiers: TierRow
     const tierCap = unlimitedWindow ? null : windowCapacity;
     let available = current ? (minNullable(cap, tierCap) ?? 9999) : 0;
     if (saleState !== "on_sale") available = 0;
+    const typeNotYet = !!t.sale_starts_at && now < t.sale_starts_at;
+    const typeEnded = !!t.sale_ends_at && now >= t.sale_ends_at;
+    if (typeNotYet || typeEnded) available = 0;
     const maxPerOrder = Math.max(1, t.max_per_order || ev.max_per_order || 6);
+    const minPerOrder = Math.max(1, Math.min(maxPerOrder, t.min_per_order || 1));
+    if (available > 0 && available < minPerOrder) available = 0;
+    const locked = !!t.access_code && !unlocked.has(t.access_code.trim().toUpperCase());
     let state: TypeView["state"] = "on_sale";
-    if (saleState === "ended") state = "ended";
-    else if (saleState === "not_yet" || saleState === "draft") state = "not_yet";
+    if (saleState === "ended" || typeEnded) state = "ended";
+    else if (saleState === "not_yet" || saleState === "draft" || typeNotYet) state = "not_yet";
     else if (!current) state = tv.some((x) => x.state === "upcoming") && (cap == null || cap > 0) ? "not_yet" : "sold_out";
     else if (available <= 0) state = "sold_out";
-    return { ...t, tiers: tv, reserved, current, available, maxPerOrder, state };
+    return { ...t, tiers: tv, reserved, current, available, maxPerOrder, minPerOrder, locked, state };
   });
 }
 
-export async function eventAvailability(db: D1Database, ev: EventRow) {
+export async function eventAvailability(db: D1Database, ev: EventRow, codes: string[] = []) {
   const { types, tiers } = await loadTypes(db, ev.id);
   const counts = await reservedCounts(db, ev.id);
-  return { types: buildAvailability(ev, types, tiers, counts), counts };
+  return { types: buildAvailability(ev, types, tiers, counts, nowIso(), codes), counts };
 }
 
 export interface Allocation { typeId: number; tierId: number; quantity: number; unitPrice: number; typeName: string; tierName: string; }

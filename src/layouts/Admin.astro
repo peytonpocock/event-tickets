@@ -1,49 +1,107 @@
 ---
-import Base from "./Base.astro";
+import "../styles/app.css";
+import "../styles/admin.css";
 import { url } from "../lib/util";
-import { getEnv, brand } from "../lib/env";
 import type { EventRow } from "../lib/inventory";
-interface Props { title: string; event?: EventRow | null; tab?: string; }
-const { title, event, tab } = Astro.props;
-const env = getEnv(Astro.locals);
-const staff = (Astro.locals as any).staff;
-const path = Astro.url.pathname;
+import type { Org } from "../lib/org";
+interface Props { title: string; event?: EventRow | null; tab?: string; section?: string; }
+const { title, event, tab, section } = Astro.props;
+const locals = Astro.locals as any;
+const staff = locals.staff;
+const org: Org | null = locals.org;
+const platformAdmin = staff && staff.orgId == null;
+const env = locals.runtime?.env || {};
+const platform = env.PLATFORM_NAME || "peyton.media";
 const ok = Astro.url.searchParams.get("ok");
 const err = Astro.url.searchParams.get("err");
+const orgs = platformAdmin ? (await env.DB.prepare("SELECT id, name FROM organizations WHERE active = 1 OR id = ? ORDER BY id = 1 DESC, name").bind(org?.id ?? 1).all()).results as any[] : [];
+const path = Astro.url.pathname;
+const sec = section || (event ? "events" : "");
+const icons: Record<string, string> = {
+  dashboard: "M3 12h7V3H3zm11 9h7v-9h-7zM3 21h7v-5H3zm11-12h7V3h-7z",
+  events: "M7 3v3M17 3v3M4 9h16M5 6h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z",
+  orders: "M4 7h16l-1.5 12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1zM9 7a3 3 0 0 1 6 0",
+  door: "M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 12h8",
+  team: "M16 19a4 4 0 0 0-8 0M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 19a3 3 0 0 0-3-3M17 5a2.5 2.5 0 0 1 0 5",
+  brand: "M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.5 0-1.2-1-1.5-1-2.5S13.5 15 15 15h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8zM7.5 11.5h.01M10 7.5h.01M14.5 7.5h.01",
+  payments: "M3 7h18v10H3zM3 10h18M7 14h3",
+  companies: "M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M14 9h5a1 1 0 0 1 1 1v11M3 21h18M8 8h2M8 12h2M8 16h2",
+  setup: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+};
+const nav = (key: string, label: string, href: string) => ({ key, label, href: url(href) });
+const main = [nav("dashboard", "Dashboard", "/admin"), nav("events", "Events", "/admin/events"), nav("orders", "Orders", "/admin/orders"), nav("door", "Door app", "/door")];
+const company = [nav("team", "Team", "/admin/staff"), nav("brand", "Branding", "/admin/company"), nav("payments", "Payments", "/admin/payments")];
+const platformNav = platformAdmin ? [nav("companies", "Companies", "/admin/companies"), nav("setup", "Platform setup", "/admin/settings")] : [];
+const isOn = (k: string) => sec === k || (!sec && ((k === "dashboard" && /\/admin\/?$/.test(path)) || path.includes(`/admin/${k === "team" ? "staff" : k === "brand" ? "company" : k === "setup" ? "settings" : k}`)));
 const tabs = event ? [
-  ["overview", "Overview", ""], ["edit", "Details", "/edit"], ["tickets", "Tickets and pricing", "/tickets"],
+  ["overview", "Overview", ""], ["edit", "Details", "/edit"], ["tickets", "Tickets & pricing", "/tickets"],
   ["orders", "Orders", "/orders"], ["comps", "Guest list", "/comps"], ["promos", "Promo codes", "/promos"],
-  ["door", "Door", "/door"], ["waitlist", "Waiting list", "/waitlist"],
+  ["door", "Check-in", "/door"], ["waitlist", "Waiting list", "/waitlist"],
 ] : [];
 ---
-<Base title={`${title} · Admin`} brandName={`${brand(env)} admin`} noindex>
-  <nav class="top-nav" slot="nav">
-    <a href={url("/admin")} class={path.endsWith("/admin") ? "on" : ""}>Events</a>
-    <a href={url("/admin/staff")} class={path.includes("/admin/staff") ? "on" : ""}>Team</a>
-    <a href={url("/admin/settings")} class={path.includes("/admin/settings") ? "on" : ""}>Setup</a>
-    <a href={url("/door")}>Door</a>
-    <a href={url("/admin/logout")}>Log out{staff ? ` (${staff.name})` : ""}</a>
-  </nav>
-  <main class="wrap">
-    {event && (
-      <div class="spread" style="margin-bottom:6px">
-        <div>
-          <div class="small muted"><a href={url("/admin")}>Events</a> /</div>
-          <h1 style="margin:0">{event.name}</h1>
-        </div>
-        <div class="row">
-          <span class={`pill ${event.status === "published" ? "good" : "warn"}`}>{event.status}</span>
-          <a class="btn secondary small" href={url(`/e/${event.slug}`)} target="_blank">View page</a>
-        </div>
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>{title} · {org?.name || "Admin"}</title>
+</head>
+<body class="admin-ui">
+  <div class="shell">
+    <aside class="side" id="side">
+      <div class="logo"><i>T</i>{platform} <span class="muted" style="font-weight:500">tickets</span></div>
+      {platformAdmin ? (
+        <form method="post" action={url("/admin/switch")} class="org-switch">
+          <select name="org" onchange="this.form.submit()" aria-label="Company">
+            {orgs.map((o) => <option value={o.id} selected={o.id === org?.id}>{o.name}</option>)}
+          </select>
+        </form>
+      ) : (
+        <div class="org-badge">{org?.logo_url && <img src={org.logo_url} alt="" />}{org?.name}</div>
+      )}
+      {main.map((n) => <a class={`nav ${isOn(n.key) ? "on" : ""}`} href={n.href}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={icons[n.key]} /></svg>{n.label}</a>)}
+      <div class="section">Company</div>
+      {company.map((n) => <a class={`nav ${isOn(n.key) ? "on" : ""}`} href={n.href}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={icons[n.key]} /></svg>{n.label}</a>)}
+      {platformNav.length > 0 && <div class="section">Platform</div>}
+      {platformNav.map((n) => <a class={`nav ${isOn(n.key) ? "on" : ""}`} href={n.href}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={icons[n.key]} /></svg>{n.label}</a>)}
+      <div class="me">
+        <div style="font-weight:600">{staff?.name}</div>
+        <div class="muted tiny">{staff?.email}{platformAdmin ? " · platform admin" : ""}</div>
+        <a href={url("/admin/logout")} class="small">Log out</a>
       </div>
-    )}
-    {event && (
-      <nav class="admin-nav">
-        {tabs.map(([key, label, sub]) => <a href={url(`/admin/events/${event.id}${sub}`)} class={tab === key ? "on" : ""}>{label}</a>)}
-      </nav>
-    )}
-    {ok && <div class="notice good">{ok}</div>}
-    {err && <div class="notice bad">{err}</div>}
-    <slot />
-  </main>
-</Base>
+    </aside>
+    <div class="main">
+      <div class="topbar">
+        <button class="btn secondary small menu-btn" onclick="document.getElementById('side').classList.toggle('open')" aria-label="Menu">☰</button>
+        {event ? (
+          <div class="crumbs"><a href={url("/admin/events")}>Events</a> / {event.name}</div>
+        ) : <div></div>}
+        <slot name="actions" />
+      </div>
+      <div class="content">
+        {event && (
+          <div class="page-head" style="margin-bottom:6px">
+            <div>
+              <h1 style="margin:0">{event.name}</h1>
+              <p>{new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(event.starts_at))}{event.venue ? ` · ${event.venue}` : ""}</p>
+            </div>
+            <div class="row">
+              <span class={`pill ${event.status === "published" ? "good" : event.status === "draft" ? "warn" : ""}`}>{event.status === "published" ? "Live" : event.status === "draft" ? "Draft" : "Archived"}</span>
+              <a class="btn secondary small" href={url(`/e/${event.slug}`)} target="_blank">View ticket page ↗</a>
+            </div>
+          </div>
+        )}
+        {event && (
+          <nav class="admin-nav">
+            {tabs.map(([key, label, sub]) => <a href={url(`/admin/events/${event.id}${sub}`)} class={tab === key ? "on" : ""}>{label}</a>)}
+          </nav>
+        )}
+        {ok && <div class="notice good">{ok}</div>}
+        {err && <div class="notice bad">{err}</div>}
+        <slot />
+      </div>
+    </div>
+  </div>
+</body>
+</html>

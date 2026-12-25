@@ -1,10 +1,12 @@
 import type { APIRoute } from "astro";
-import { getEnv, paymentsMode } from "../../lib/env";
+import { getEnv, paymentRoute } from "../../lib/env";
 import { getStaff } from "../../lib/auth";
 import { loadEvent } from "../../lib/inventory";
 import { createOrder, orderItems } from "../../lib/orders";
 import { mayShop } from "../../lib/queue";
 import { createCheckoutSession } from "../../lib/stripe";
+import { getOrg, orgUrl } from "../../lib/org";
+import { parseQuestions, readAnswers } from "../../lib/questions";
 import { url, absUrl, readForm, EMAIL_RE, PHONE_RE } from "../../lib/util";
 
 export const prerender = false;
@@ -14,7 +16,9 @@ export const POST: APIRoute = async ({ request, locals, cookies, redirect }) => 
   const f = await readForm(request);
   const ev = await loadEvent(env.DB, { slug: f.event || "" });
   if (!ev) return new Response("Event not found", { status: 404 });
-  const back = (msg: string) => redirect(url(`/e/${ev.slug}?error=${encodeURIComponent(msg)}#tickets`), 303);
+  const codes = (f.codes || "").split(",").map((c) => c.trim()).filter(Boolean).slice(0, 5);
+  const codeQs = codes.length ? `&code=${encodeURIComponent(codes.join(","))}` : "";
+  const back = (msg: string) => redirect(url(`/e/${ev.slug}?error=${encodeURIComponent(msg)}${codeQs}#tickets`), 303);
 
   if (f.website) return back("Something went wrong, try again.");
   const isPreview = ev.status !== "published";
@@ -23,30 +27,46 @@ export const POST: APIRoute = async ({ request, locals, cookies, redirect }) => 
 
   const name = (f.name || "").trim().slice(0, 80);
   const email = (f.email || "").trim().toLowerCase();
-  const phone = (f.phone || "").trim() || null;
+  const phone = ev.phone_mode === "hidden" ? null : (f.phone || "").trim() || null;
   if (!name) return back("Add your name.");
   if (!EMAIL_RE.test(email)) return back("That email doesn't look right.");
+  if (ev.phone_mode === "required" && !phone) return back("Add a phone number.");
   if (phone && !PHONE_RE.test(phone)) return back("That phone number doesn't look right.");
+  if (ev.require_terms && !f.terms) return back("Please accept the terms to continue.");
+  const ans = readAnswers(parseQuestions(ev.questions), f);
+  if ("error" in ans) return back(ans.error);
 
   const request_: Record<number, number> = {};
+  const holderNames: Record<number, string[]> = {};
   for (const [k, v] of Object.entries(f)) {
     const m = /^qty_(\d+)$/.exec(k);
     if (m && Number(v) > 0) request_[Number(m[1])] = Math.floor(Number(v));
+    const h = /^holder_(\d+)_(\d+)$/.exec(k);
+    if (h && v.trim()) (holderNames[Number(h[1])] ||= [])[Number(h[2])] = v.trim().slice(0, 80);
   }
 
-  const mode = paymentsMode(env);
+  // some ticket types need a name for every ticket
+  const { results: needNames } = await env.DB.prepare("SELECT id, name FROM ticket_types WHERE event_id = ? AND names_required = 1").bind(ev.id).all<{ id: number; name: string }>();
+  for (const t of needNames) {
+    const qty = request_[t.id] || 0;
+    if (qty > 0 && (holderNames[t.id] || []).filter(Boolean).length < qty) return back(`Add a name for every ${t.name} ticket.`);
+  }
+
+  const org = await getOrg(env.DB, ev.org_id);
+  const route = paymentRoute(env, org);
   const result = await createOrder(
     env,
     isPreview ? { ...ev, status: "published", on_sale_at: null } : ev,
-    { name, email, phone, request: request_, promoCode: f.promo },
+    { name, email, phone, request: request_, promoCode: f.promo, codes, answers: ans.answers, holderNames },
   );
   if ("error" in result) return back(result.error);
   const { order } = result;
+
   if (order.status === "paid" || order.status === "comp") return redirect(url(`/o/${order.public_id}`), 303);
 
-  if (mode === "demo") return redirect(url(`/pay/demo/${order.public_id}`), 303);
-  if (mode === "off") {
-    await env.DB.prepare("UPDATE orders SET status = 'cancelled', note = 'Payments not configured' WHERE id = ?").bind(order.id).run();
+  if (route.mode === "demo") return redirect(url(`/pay/demo/${order.public_id}`), 303);
+  if (route.mode === "off") {
+    await env.DB.prepare("UPDATE orders SET status = 'cancelled', note = ? WHERE id = ?").bind(route.reason || "Payments not configured", order.id).run();
     return back("Online payments aren't switched on yet. Please try again later.");
   }
 
@@ -59,15 +79,24 @@ export const POST: APIRoute = async ({ request, locals, cookies, redirect }) => 
       quantity: it.quantity,
     })).filter((l) => l.unitAmount > 0);
     if (order.fee_pence > 0) lines.push({ name: "Booking fee", description: undefined, unitAmount: order.fee_pence, quantity: 1 });
+    const paidTickets = items.filter((it: any) => it.unit_price_pence > 0).reduce((a: number, it: any) => a + it.quantity, 0);
+    const platformFee = route.account && org
+      ? Math.min(order.total_pence, Math.round((order.total_pence * (org.platform_fee_percent || 0)) / 100) + (org.platform_fee_fixed_pence || 0) * paidTickets)
+      : 0;
+    const site = (p: string) => orgUrl(org, absUrl(env, request, "/"), p);
     const session = await createCheckoutSession(env, {
       orderPublicId: order.public_id,
       email,
       lines,
-      successUrl: absUrl(env, request, `/o/${order.public_id}?paid=1`),
-      cancelUrl: absUrl(env, request, `/o/${order.public_id}?cancelled=1`),
+      currency: ev.currency || org?.currency || "gbp",
+      account: route.account,
+      applicationFee: platformFee,
+      successUrl: site(`/o/${order.public_id}?paid=1`),
+      cancelUrl: site(`/o/${order.public_id}?cancelled=1`),
       expiresAt: Date.now() + 31 * 60_000, // Stripe's minimum is 30 minutes
     });
-    await env.DB.prepare("UPDATE orders SET stripe_session_id = ? WHERE id = ?").bind(session.id, order.id).run();
+    await env.DB.prepare("UPDATE orders SET stripe_session_id = ?, stripe_account_id = ?, platform_fee_pence = ? WHERE id = ?")
+      .bind(session.id, route.account, platformFee, order.id).run();
     return redirect(session.url, 303);
   } catch (e) {
     console.error("stripe session failed", e);

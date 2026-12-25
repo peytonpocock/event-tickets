@@ -57,7 +57,7 @@ const publicUrl = absUrl(env, Astro.request, `/e/${ev.slug}`);
     <div class="stat"><b>{issued}{ev.capacity ? <span style="font-size:16px;color:var(--muted)"> / {ev.capacity}</span> : ""}</b><span>tickets issued</span></div>
     <div class="stat"><b>{stats.sold}</b><span>sold</span></div>
     <div class="stat"><b>{stats.comps}</b><span>guest list</span></div>
-    <div class="stat"><b>{moneyExact(stats.revenue)}</b><span>taken{stats.fees ? `, incl. ${moneyExact(stats.fees)} fees` : ""}</span></div>
+    <div class="stat"><b>{moneyExact(stats.revenue, ev.currency)}</b><span>taken{stats.fees ? `, incl. ${moneyExact(stats.fees, ev.currency)} fees` : ""}</span></div>
     <div class="stat"><b>{stats.held}</b><span>held at checkout now</span></div>
     <div class="stat"><b>{stats.checkedIn} / {stats.validTickets}</b><span>checked in</span></div>
     <div class="stat"><b>{stats.waitlist}</b><span>on waiting list</span></div>
@@ -70,7 +70,7 @@ const publicUrl = absUrl(env, Astro.request, `/e/${ev.slug}`);
           <div class="spread"><b>{t.name}{t.hidden ? " (hidden)" : ""}</b>
             <span class={`pill ${t.state === "on_sale" ? "good" : t.state === "sold_out" ? "bad" : ""}`}>{t.state.replace("_", " ")}</span></div>
           <div class="tiers">
-            {t.tiers.map((r) => <span class={`pill ${r.state === "live" ? "accent" : ""}`}>{r.name} {money(r.price_pence)}: {r.reserved}{r.quantity != null ? `/${r.quantity}` : ""} · {r.state}</span>)}
+            {t.tiers.map((r) => <span class={`pill ${r.state === "live" ? "accent" : ""}`}>{r.name} {money(r.price_pence, ev.currency)}: {r.reserved}{r.quantity != null ? `/${r.quantity}` : ""} · {r.state}</span>)}
           </div>
         </div>
       ))}
@@ -79,16 +79,16 @@ const publicUrl = absUrl(env, Astro.request, `/e/${ev.slug}`);
     <div class="card">
       <h2>Sales by day</h2>
       {byDay.length === 0 ? <p class="muted">No sales yet.</p> : (
-        <div class="chart">{byDay.map((d) => <div style={`height:${Math.round((d.q / maxDay) * 100)}%`} data-label={`${d.d}: ${d.q} tickets, ${moneyExact(d.p)}`}></div>)}</div>
+        <div class="chart">{byDay.map((d) => <div style={`height:${Math.round((d.q / maxDay) * 100)}%`} data-label={`${d.d}: ${d.q} tickets, ${moneyExact(d.p, ev.currency)}`}></div>)}</div>
       )}
       <table class="data" style="margin-top:12px">
         <tr><th>Ticket</th><th>Tier</th><th class="num">Issued</th><th class="num">Revenue</th></tr>
-        {byTier.map((r) => <tr><td>{r.type}</td><td>{r.tier}</td><td class="num">{r.q}</td><td class="num">{moneyExact(r.rev)}</td></tr>)}
+        {byTier.map((r) => <tr><td>{r.type}</td><td>{r.tier}</td><td class="num">{r.q}</td><td class="num">{moneyExact(r.rev, ev.currency)}</td></tr>)}
       </table>
       {promoUse.length > 0 && (
         <table class="data" style="margin-top:12px">
           <tr><th>Promo code</th><th class="num">Orders</th><th class="num">Discount given</th></tr>
-          {promoUse.map((p) => <tr><td>{p.code}</td><td class="num">{p.orders}</td><td class="num">{moneyExact(p.disc)}</td></tr>)}
+          {promoUse.map((p) => <tr><td>{p.code}</td><td class="num">{p.orders}</td><td class="num">{moneyExact(p.disc, ev.currency)}</td></tr>)}
         </table>
       )}
     </div>

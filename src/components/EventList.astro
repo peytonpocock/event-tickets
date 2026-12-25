@@ -1,0 +1,17 @@
+---
+import type { EventRow } from "../lib/inventory";
+import { url, fmtDate, fmtTime } from "../lib/util";
+interface Props { events: EventRow[] }
+const { events } = Astro.props;
+---
+{events.length === 0 && <p class="muted">Nothing on sale right now. Check back soon.</p>}
+<div class="grid">
+  {events.map((e) => (
+    <a class="card event-card" href={url(`/e/${e.slug}`)}>
+      {e.image_url && <img src={e.image_url} alt="" />}
+      <h2>{e.name}</h2>
+      <p class="muted">{fmtDate(e.starts_at)}, {fmtTime(e.starts_at)}</p>
+      {e.venue && <p class="muted">{e.venue}</p>}
+    </a>
+  ))}
+</div>

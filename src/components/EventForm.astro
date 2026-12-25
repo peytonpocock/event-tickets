@@ -1,9 +1,11 @@
 ---
 import type { EventRow } from "../lib/inventory";
-import { utcToLocal, penceToPounds } from "../lib/util";
+import { utcToLocal, penceToPounds, CURRENCIES } from "../lib/util";
+import { parseQuestions, questionsToText } from "../lib/questions";
 interface Props { ev?: Partial<EventRow> | null; submit: string }
 const { ev = {}, submit } = Astro.props;
-const e = ev || {};
+const e: any = ev || {};
+const isNew = !e.id;
 ---
 <form method="post" class="stack">
   <div class="card">
@@ -38,8 +40,13 @@ const e = ev || {};
       <div class="field"><label for="capacity">Total capacity</label><input id="capacity" name="capacity" type="number" min="0" value={e.capacity ?? ""} placeholder="no overall limit" />
         <div class="hint">Across every ticket type, including guest list.</div></div>
       <div class="field"><label for="max_per_order">Max tickets per order</label><input id="max_per_order" name="max_per_order" type="number" min="1" max="50" value={e.max_per_order ?? 6} /></div>
-      <div class="field"><label for="booking_fee">Booking fee per ticket (£)</label><input id="booking_fee" name="booking_fee" inputmode="decimal" value={penceToPounds(e.booking_fee_pence ?? 0)} />
-        <div class="hint">Added to the buyer's total, for example to cover Stripe's fee. 0 for none.</div></div>
+      <div class="field"><label for="currency">Currency</label><select id="currency" name="currency">{CURRENCIES.map((c) => <option value={c} selected={c === (e.currency || "gbp")}>{c.toUpperCase()}</option>)}</select></div>
+    </div>
+    <div class="fields">
+      <div class="field"><label for="booking_fee">Booking fee per ticket</label><input id="booking_fee" name="booking_fee" inputmode="decimal" value={penceToPounds(e.booking_fee_pence ?? 0)} />
+        <div class="hint">Added to the buyer's total. 0 to absorb fees yourself.</div></div>
+      <div class="field"><label for="booking_fee_percent">Plus booking fee %</label><input id="booking_fee_percent" name="booking_fee_percent" inputmode="decimal" value={e.booking_fee_percent ?? 0} /></div>
+      <div class="field"><label for="phone_mode">Buyer's phone number</label><select id="phone_mode" name="phone_mode">{[["optional", "Optional"], ["required", "Required"], ["hidden", "Don't ask"]].map(([v, l]) => <option value={v} selected={(e.phone_mode || "optional") === v}>{l}</option>)}</select></div>
     </div>
     <div class="fields">
       <div class="field"><label for="on_sale_at">On sale from (UK time)</label><input id="on_sale_at" name="on_sale_at" type="datetime-local" value={utcToLocal(e.on_sale_at)} /><div class="hint">Blank means as soon as it's published.</div></div>
@@ -47,6 +54,16 @@ const e = ev || {};
       <div class="field"><label for="hold_minutes">Hold tickets while paying (minutes)</label><input id="hold_minutes" name="hold_minutes" type="number" min="3" max="60" value={e.hold_minutes ?? 12} /></div>
     </div>
     <label class="check"><input type="checkbox" name="waitlist_enabled" checked={e.waitlist_enabled ?? 1 ? true : false} /> Offer a waiting list when sold out</label>
+    <label class="check"><input type="checkbox" name="show_remaining" checked={(e.show_remaining ?? 1) ? true : false} /> Show "only X left" when 20 or fewer remain</label>
+    <label class="check"><input type="checkbox" name="listed" checked={(e.listed ?? 1) ? true : false} /> List on the public events page (untick for private, link-only events)</label>
+  </div>
+  <div class="card">
+    <h2>Checkout</h2>
+    <div class="field"><label for="questions">Extra questions</label>
+      <textarea id="questions" name="questions" rows="4" placeholder={"Dietary requirements\nT-shirt size | Small, Medium, Large | required\nHappy to be photographed | checkbox"}>{questionsToText(parseQuestions(e.questions))}</textarea>
+      <div class="hint">One per line. Add "| option, option" for a dropdown, "| checkbox" for a tick box, "| required" to make it compulsory. Answers show on orders and in exports.</div></div>
+    <div class="field"><label for="terms_text">Event terms</label><textarea id="terms_text" name="terms_text" rows="3" placeholder="e.g. Over 18s only. ID required. No re-entry.">{e.terms_text ?? ""}</textarea></div>
+    <label class="check"><input type="checkbox" name="require_terms" checked={!!e.require_terms} /> Buyers must tick to accept the terms</label>
   </div>
   <div class="card">
     <h2>Queue for busy on-sales</h2>

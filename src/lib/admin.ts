@@ -1,5 +1,6 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { localToUtc, intOrNull, poundsToPence, slugify, nowIso } from "./util";
+import { localToUtc, intOrNull, poundsToPence, slugify, nowIso, CURRENCIES } from "./util";
+import { questionsFromText } from "./questions";
 
 export interface EventStats {
   sold: number; comps: number; held: number; revenue: number; fees: number; orders: number;
@@ -55,6 +56,14 @@ export function parseEventForm(f: FormData) {
     queue_concurrency: Math.max(1, intOrNull(s("queue_concurrency")) ?? 50),
     queue_window_minutes: Math.max(2, Math.min(60, intOrNull(s("queue_window_minutes")) ?? 10)),
     waitlist_enabled: b("waitlist_enabled"),
+    currency: CURRENCIES.includes(s("currency")) ? s("currency") : "gbp",
+    booking_fee_percent: Math.max(0, Math.min(30, Number(s("booking_fee_percent")) || 0)),
+    phone_mode: ["hidden", "optional", "required"].includes(s("phone_mode")) ? s("phone_mode") : "optional",
+    questions: s("questions") ? JSON.stringify(questionsFromText(s("questions"))) : null,
+    terms_text: s("terms_text") || null,
+    require_terms: b("require_terms"),
+    show_remaining: b("show_remaining"),
+    listed: b("listed"),
   };
 }
 export type EventInput = ReturnType<typeof parseEventForm>;
@@ -72,6 +81,7 @@ export const EVENT_COLUMNS = [
   "name", "slug", "subtitle", "description", "venue", "address", "starts_at", "ends_at", "doors_note", "age_note",
   "image_url", "info_url", "capacity", "on_sale_at", "off_sale_at", "max_per_order", "hold_minutes", "booking_fee_pence",
   "queue_enabled", "queue_concurrency", "queue_window_minutes", "waitlist_enabled",
+  "currency", "booking_fee_percent", "phone_mode", "questions", "terms_text", "require_terms", "show_remaining", "listed",
 ] as const;
 
 export const STATUS_PILL: Record<string, string> = {

@@ -5,12 +5,14 @@ ADMIN_PASSWORD=choose-a-long-password
 SESSION_SECRET=any-long-random-string
 PUBLIC_URL=https://peyton.media/tickets
 BRAND_NAME=peyton.media tickets
+PLATFORM_NAME=peyton.media
 
 # Payments: leave PAYMENTS_MODE=demo to test with a pretend payment page.
 # Remove it and add Stripe keys to take real (or Stripe test mode) payments.
 PAYMENTS_MODE=demo
 # STRIPE_SECRET_KEY=sk_test_...
 # STRIPE_WEBHOOK_SECRET=whsec_...
+# STRIPE_CONNECT_WEBHOOK_SECRET=whsec_...   (for other companies' connected accounts)
 
 # Ticket emails via Resend (resend.com)
 # RESEND_API_KEY=re_...

@@ -1,15 +1,18 @@
 ---
 import Base from "../../../layouts/Base.astro";
-import { getEnv, brand, paymentsMode } from "../../../lib/env";
+import { getEnv, paymentRoute } from "../../../lib/env";
 import { getStaff } from "../../../lib/auth";
+import { getOrg } from "../../../lib/org";
 import { loadEvent, eventAvailability, eventSaleState } from "../../../lib/inventory";
 import { joinQueue, queueStatus } from "../../../lib/queue";
+import { parseQuestions } from "../../../lib/questions";
 import { url, money, fmtDate, fmtTime, fmtDateTime } from "../../../lib/util";
 
 const env = getEnv(Astro.locals);
 const ev = await loadEvent(env.DB, { slug: Astro.params.slug! });
 const staff = ev && ev.status !== "published" ? await getStaff(env, Astro.cookies) : null;
 if (!ev || (ev.status !== "published" && !staff)) return new Response("Event not found", { status: 404 });
+const org = await getOrg(env.DB, ev.org_id);
 
 const sale = eventSaleState(ev);
 const preview = ev.status !== "published";
@@ -19,17 +22,23 @@ if (ev.queue_enabled && sale === "on_sale" && !preview) {
   queueState = await queueStatus(env.DB, ev, Astro.cookies);
   if (queueState.state === "waiting") return Astro.redirect(url(`/e/${ev.slug}/queue`));
 }
-const { types } = await eventAvailability(env.DB, ev);
-const visible = types.filter((t) => !t.hidden);
+const codes = (Astro.url.searchParams.get("code") || "").split(",").map((c) => c.trim()).filter(Boolean).slice(0, 5);
+const { types } = await eventAvailability(env.DB, ev, codes);
+const visible = types.filter((t) => !t.hidden && !t.locked);
+const hasLocked = types.some((t) => !t.hidden && t.access_code);
+const unlockedSome = codes.length > 0 && types.some((t) => t.access_code && !t.locked);
 const anyAvailable = visible.some((t) => t.available > 0);
 const allSoldOut = sale === "on_sale" && visible.length > 0 && visible.every((t) => t.state === "sold_out");
 const error = Astro.url.searchParams.get("error");
 const wl = Astro.url.searchParams.get("waitlist");
-const mode = paymentsMode(env);
+const route = paymentRoute(env, org);
+const questions = parseQuestions(ev.questions);
+const cur = ev.currency || "gbp";
 const when = `${fmtDate(ev.starts_at, { weekday: "long" })}, ${fmtTime(ev.starts_at)}${ev.ends_at ? " to " + fmtTime(ev.ends_at) : ""}`;
 const tierLabel = (s: string) => ({ live: "On sale", next: "Next", upcoming: "Coming soon", soldout: "Sold out", ended: "Ended" })[s] || s;
+const typeLabel = (s: string) => ({ not_yet: "Soon", ended: "Ended", sold_out: "Sold out", on_sale: "" })[s] || "";
 ---
-<Base title={`${ev.name} · Tickets`} description={ev.subtitle || `${ev.name}, ${when}`} image={ev.image_url} brandName={brand(env)} noindex={preview}>
+<Base title={`${ev.name} · Tickets`} description={ev.subtitle || `${ev.name}, ${when}`} image={ev.image_url} org={org} noindex={preview || !ev.listed}>
   <main class="narrow">
     {preview && <div class="notice warn">Preview. This event is a draft, so only staff can see it.</div>}
     {ev.image_url && <img src={ev.image_url} alt="" style="width:100%;border-radius:12px;margin-bottom:16px" />}
@@ -37,11 +46,13 @@ const tierLabel = (s: string) => ({ live: "On sale", next: "Next", upcoming: "Co
     {ev.subtitle && <p style="font-size:18px">{ev.subtitle}</p>}
     <p><b>{when}</b><br />{[ev.venue, ev.address].filter(Boolean).join(", ")}</p>
     {(ev.doors_note || ev.age_note) && <p class="muted">{[ev.doors_note, ev.age_note].filter(Boolean).join(" · ")}</p>}
-    {ev.description && <div class="stack" style="margin-bottom:18px">{ev.description.split(/\n\s*\n/).map((p) => <p>{p}</p>)}</div>}
+    {ev.description && <div class="stack" style="margin-bottom:18px">{ev.description.split(/\n\s*\n/).map((p) => <p style="white-space:pre-line">{p}</p>)}</div>}
     {ev.info_url && <p><a href={ev.info_url}>More about the event</a></p>}
 
     {error && <div class="notice bad" role="alert">{error}</div>}
     {wl === "1" && <div class="notice good">You're on the waiting list. We'll email you if tickets come up.</div>}
+    {unlockedSome && <div class="notice good">Code accepted. Extra tickets are now showing.</div>}
+    {codes.length > 0 && !unlockedSome && <div class="notice bad">That access code didn't unlock anything.</div>}
     {queueState?.state === "admitted" && queueState.expiresAt && (
       <div class="notice good">You're through the queue. Pick your tickets before <b>{fmtTime(queueState.expiresAt)}</b>.</div>
     )}
@@ -61,26 +72,29 @@ const tierLabel = (s: string) => ({ live: "On sale", next: "Next", upcoming: "Co
       {(sale === "on_sale" || preview) && (
         <form method="post" action={url("/api/checkout")} id="buy">
           <input type="hidden" name="event" value={ev.slug} />
-          {visible.length === 0 && <p class="muted">No tickets have been set up yet.</p>}
+          <input type="hidden" name="codes" value={codes.join(",")} />
+          {visible.length === 0 && <p class="muted">No tickets available yet.</p>}
           {visible.map((t) => (
-            <div class="ticket-type" data-price={t.current?.price_pence ?? 0} data-fee={ev.booking_fee_pence}>
+            <div class="ticket-type" data-price={t.current?.price_pence ?? 0} data-fee={ev.booking_fee_pence} data-fee-pct={ev.booking_fee_percent || 0}
+              data-type={t.id} data-name={t.name} data-names={t.names_required ? "1" : "0"} data-min={t.minPerOrder}>
               <div>
-                <div style="font-weight:700;font-size:17px">{t.name}</div>
+                <div style="font-weight:700;font-size:17px">{t.name}{t.admits > 1 && <span class="pill" style="margin-left:6px">Admits {t.admits}</span>}</div>
                 {t.description && <div class="muted small">{t.description}</div>}
-                <div class="price">{t.current ? money(t.current.price_pence) : "Sold out"}
-                  {t.current && <span class="muted small" style="font-weight:400"> {t.current.name}</span>}
+                <div class="price">{t.current ? money(t.current.price_pence, cur) : typeLabel(t.state) || "Sold out"}
+                  {t.current && t.tiers.length > 1 && <span class="muted small" style="font-weight:400"> {t.current.name}</span>}
                 </div>
                 {t.tiers.length > 1 && (
                   <div class="tiers">
                     {t.tiers.map((r) => (
-                      <span class={`pill ${r.state === "live" ? "accent" : ""}`} style={r.state === "soldout" || r.state === "ended" ? "text-decoration:line-through;opacity:.7" : ""}>
-                        {`${r.name} ${money(r.price_pence)} · ${tierLabel(r.state === "live" && t.available <= 0 ? "soldout" : r.state)}`}
+                      <span class={`pill ${r.state === "live" && t.available > 0 ? "accent" : ""}`} style={r.state === "soldout" || r.state === "ended" ? "text-decoration:line-through;opacity:.7" : ""}>
+                        {`${r.name} ${money(r.price_pence, cur)} · ${tierLabel(r.state === "live" && t.available <= 0 ? "soldout" : r.state)}`}
                       </span>
                     ))}
                   </div>
                 )}
-                {t.available > 0 && t.available <= 20 && <div class="small" style="color:var(--warn)">Only {t.available} left</div>}
-                {t.state === "not_yet" && <div class="small muted">Not on sale yet</div>}
+                {ev.show_remaining && t.available > 0 && t.available <= 20 ? <div class="small" style="color:var(--warn)">Only {t.available} left</div> : null}
+                {t.minPerOrder > 1 && <div class="small muted">Minimum {t.minPerOrder} per order</div>}
+                {t.state === "not_yet" && t.sale_starts_at && <div class="small muted">On sale {fmtDateTime(t.sale_starts_at)}</div>}
               </div>
               <div>
                 {t.available > 0 ? (
@@ -90,7 +104,7 @@ const tierLabel = (s: string) => ({ live: "On sale", next: "Next", upcoming: "Co
                     <button type="button" data-step="1" aria-label={`One more ${t.name}`}>+</button>
                     <input type="hidden" name={`qty_${t.id}`} value="0" data-max={Math.min(t.available, t.maxPerOrder)} />
                   </div>
-                ) : <span class="pill bad">{t.state === "not_yet" ? "Soon" : "Sold out"}</span>}
+                ) : <span class="pill bad">{typeLabel(t.state) || "Sold out"}</span>}
               </div>
             </div>
           ))}
@@ -98,26 +112,54 @@ const tierLabel = (s: string) => ({ live: "On sale", next: "Next", upcoming: "Co
           {anyAvailable && (
             <div id="details" hidden>
               <div style="height:14px"></div>
+              <div id="holders"></div>
               <div class="fields">
                 <div class="field"><label for="name">Your name</label><input id="name" name="name" required maxlength="80" autocomplete="name" /></div>
                 <div class="field"><label for="email">Email (tickets go here)</label><input id="email" name="email" type="email" required autocomplete="email" /></div>
               </div>
               <div class="fields">
-                <div class="field"><label for="phone">Phone (optional)</label><input id="phone" name="phone" type="tel" autocomplete="tel" /></div>
+                {ev.phone_mode !== "hidden" && <div class="field"><label for="phone">Phone{ev.phone_mode === "required" ? "" : " (optional)"}</label><input id="phone" name="phone" type="tel" autocomplete="tel" required={ev.phone_mode === "required"} /></div>}
                 <div class="field"><label for="promo">Promo code (optional)</label><input id="promo" name="promo" autocomplete="off" style="text-transform:uppercase" /></div>
               </div>
+              {questions.map((q) => (
+                <div class="field">
+                  {q.type === "checkbox" ? (
+                    <label class="check"><input type="checkbox" name={`answer_${q.id}`} value="yes" required={q.required} /> {q.label}</label>
+                  ) : q.type === "select" ? (
+                    <><label for={`a_${q.id}`}>{q.label}{q.required ? "" : " (optional)"}</label>
+                    <select id={`a_${q.id}`} name={`answer_${q.id}`} required={q.required}><option value="">Choose…</option>{q.options.map((o) => <option>{o}</option>)}</select></>
+                  ) : (
+                    <><label for={`a_${q.id}`}>{q.label}{q.required ? "" : " (optional)"}</label>
+                    <input id={`a_${q.id}`} name={`answer_${q.id}`} maxlength="500" required={q.required} /></>
+                  )}
+                </div>
+              ))}
+              {(ev.terms_text || ev.require_terms) && (
+                <div class="field">
+                  {ev.terms_text && <details class="small muted" style="margin-bottom:6px"><summary style="cursor:pointer">Event terms</summary><p style="white-space:pre-line;margin-top:6px">{ev.terms_text}</p></details>}
+                  {ev.require_terms ? <label class="check"><input type="checkbox" name="terms" value="1" required /> I agree to the {org?.terms_url ? <a href={org.terms_url} target="_blank">terms</a> : "terms"}</label> : null}
+                </div>
+              )}
               <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true" />
               <div class="spread" style="margin:6px 0 14px">
                 <span class="muted" id="summary"></span>
-                <b id="total" style="font-size:20px"></b>
+                <b id="total" style="font-size:20px" data-currency={cur}></b>
               </div>
               <button class="btn block" type="submit" id="go">Continue</button>
               <p class="hint" style="text-align:center;margin-top:8px">
                 Your tickets are held for {ev.hold_minutes} minutes while you pay.
-                {mode === "demo" && " Test mode: no real payment is taken."}
+                {route.mode === "demo" && " Test mode: no real payment is taken."}
               </p>
+              {org?.refund_policy && <p class="hint" style="text-align:center">{org.refund_policy}</p>}
             </div>
           )}
+        </form>
+      )}
+
+      {hasLocked && sale === "on_sale" && (
+        <form method="get" class="row" style="margin-top:14px">
+          <input name="code" placeholder="Have an access code?" style="flex:1;max-width:260px;text-transform:uppercase" autocomplete="off" />
+          <button class="btn secondary small">Unlock</button>
         </form>
       )}
 
@@ -141,31 +183,57 @@ const tierLabel = (s: string) => ({ live: "On sale", next: "Next", upcoming: "Co
     if (form) {
       const rows = [...form.querySelectorAll<HTMLElement>(".ticket-type")];
       const details = document.getElementById("details");
+      const holders = document.getElementById("holders");
+      const totalEl = document.getElementById("total");
+      const cur = (totalEl?.dataset.currency || "gbp").toUpperCase();
+      const fmt = (p: number) => p === 0 ? "Free" : new Intl.NumberFormat("en-GB", { style: "currency", currency: cur }).format(p / 100);
+      const saved: Record<string, string> = {};
       const update = () => {
         let n = 0, total = 0;
+        const need: { type: string; name: string; i: number }[] = [];
         for (const r of rows) {
           const input = r.querySelector<HTMLInputElement>("input[type=hidden]");
           if (!input) continue;
           const q = Number(input.value);
-          const price = Number(r.dataset.price), fee = Number(r.dataset.fee);
-          n += q; total += q * (price + (price > 0 ? fee : 0));
+          const price = Number(r.dataset.price), fee = Number(r.dataset.fee), pct = Number(r.dataset.feePct);
+          n += q; total += q * (price + (price > 0 ? fee + Math.round(price * pct / 100) : 0));
           r.querySelector("output")!.textContent = String(q);
           const [minus, plus] = r.querySelectorAll<HTMLButtonElement>("button");
           minus.disabled = q <= 0; plus.disabled = q >= Number(input.dataset.max);
+          if (r.dataset.names === "1") for (let i = 0; i < q; i++) need.push({ type: r.dataset.type!, name: r.dataset.name!, i });
+        }
+        if (holders) {
+          holders.querySelectorAll<HTMLInputElement>("input").forEach((x) => (saved[x.name] = x.value));
+          holders.innerHTML = "";
+          if (need.length) {
+            const h = document.createElement("p"); h.className = "small muted"; h.textContent = "Name on each ticket";
+            holders.append(h);
+            for (const nd of need) {
+              const wrap = document.createElement("div"); wrap.className = "field";
+              const inp = document.createElement("input");
+              inp.name = `holder_${nd.type}_${nd.i}`; inp.required = true; inp.maxLength = 80;
+              inp.placeholder = `${nd.name} ticket ${nd.i + 1}`; inp.value = saved[inp.name] || "";
+              wrap.append(inp); holders.append(wrap);
+            }
+          }
         }
         if (details) details.hidden = n === 0;
-        const s = document.getElementById("summary"), t = document.getElementById("total");
+        const s = document.getElementById("summary");
         if (s) s.textContent = `${n} ticket${n === 1 ? "" : "s"}`;
-        if (t) t.textContent = total === 0 ? "Free" : "£" + (total / 100).toFixed(2);
+        if (totalEl) totalEl.textContent = fmt(total);
         const go = document.getElementById("go");
         if (go) go.textContent = total === 0 ? "Get tickets" : "Continue to payment";
       };
       form.addEventListener("click", (e) => {
         const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-step]");
         if (!b) return;
+        const row = b.closest<HTMLElement>(".ticket-type")!;
         const input = b.parentElement!.querySelector<HTMLInputElement>("input[type=hidden]")!;
-        const v = Math.max(0, Math.min(Number(input.dataset.max), Number(input.value) + Number(b.dataset.step)));
-        input.value = String(v);
+        const min = Number(row.dataset.min || 1), max = Number(input.dataset.max);
+        let v = Number(input.value) + Number(b.dataset.step);
+        if (Number(b.dataset.step) > 0 && v < min) v = min;
+        if (Number(b.dataset.step) < 0 && v < min) v = 0;
+        input.value = String(Math.max(0, Math.min(max, v)));
         update();
       });
       form.addEventListener("submit", () => {

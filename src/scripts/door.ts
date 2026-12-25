@@ -6,7 +6,7 @@ import jsQR from "jsqr";
  * The server has the final say: if two phones let the same ticket in while offline, the
  * second one shows up under "Sync problems" once they reconnect.
  */
-type Ticket = { c: string; n: string; t: string; s: string; i: string | null; b: string | null; o: string; src: string };
+type Ticket = { c: string; n: string; t: string; a?: number; s: string; i: string | null; b: string | null; o: string; src: string };
 type Scan = { id: string; code: string; at: string; action: "in" | "undo"; offline: boolean };
 type LogEntry = { id: string; code: string; at: string; kind: "ok" | "bad" | "warn"; title: string; sub: string };
 
@@ -178,7 +178,7 @@ async function handle(raw: string, manual = false) {
     beep(true);
     const party = [...tickets.values()].filter((x) => x.o === t.o && x.s === "valid");
     const left = party.filter((x) => !x.i).length;
-    show("ok", "WELCOME IN", `${t.n} · ${t.t}${t.src === "comp" ? " · guest list" : ""}${party.length > 1 ? ` · ${party.length - left} of ${party.length} in their group` : ""}`);
+    show("ok", (t.a || 1) > 1 ? `WELCOME IN · ADMITS ${t.a}` : "WELCOME IN", `${t.n} · ${t.t}${t.src === "comp" ? " · guest list" : ""}${party.length > 1 ? ` · ${party.length - left} of ${party.length} in their group` : ""}`);
     addLog({ code, kind: "ok", title: t.n, sub: t.t, at });
     renderCounts();
     if (!online) sync();

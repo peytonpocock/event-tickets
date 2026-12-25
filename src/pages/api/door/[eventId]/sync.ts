@@ -28,7 +28,7 @@ export const POST: APIRoute = async ({ params, locals, cookies, request }) => {
     const code = String(s.code || "").toUpperCase().slice(0, 20);
     const at = /^\d{4}-\d\d-\d\dT/.test(s.at || "") && s.at <= now ? s.at : now;
     const t = await db.prepare(
-      `SELECT k.id, k.status, k.checked_in_at, k.checked_in_by, k.check_in_device, o.name, y.name AS type FROM tickets k JOIN orders o ON o.id = k.order_id
+      `SELECT k.id, k.status, k.checked_in_at, k.checked_in_by, k.check_in_device, COALESCE(k.holder_name, o.name) AS name, y.name AS type FROM tickets k JOIN orders o ON o.id = k.order_id
        JOIN ticket_types y ON y.id = k.ticket_type_id WHERE k.code = ? AND k.event_id = ?`,
     ).bind(code, eventId).first<any>();
     let result: string;
@@ -53,7 +53,7 @@ export const POST: APIRoute = async ({ params, locals, cookies, request }) => {
   let changes: any[] = [];
   if (body.since) {
     changes = (await db.prepare(
-      `SELECT k.code AS c, o.name AS n, t.name AS t, k.status AS s, k.checked_in_at AS i, k.checked_in_by AS b, o.public_id AS o, o.source AS src
+      `SELECT k.code AS c, COALESCE(k.holder_name, o.name) AS n, t.name AS t, t.admits AS a, k.status AS s, k.checked_in_at AS i, k.checked_in_by AS b, o.public_id AS o, o.source AS src
        FROM tickets k JOIN orders o ON o.id = k.order_id JOIN ticket_types t ON t.id = k.ticket_type_id
        WHERE k.event_id = ? AND (k.updated_at >= ? OR k.created_at >= ?) LIMIT 5000`,
     ).bind(eventId, body.since, body.since).all<any>()).results;

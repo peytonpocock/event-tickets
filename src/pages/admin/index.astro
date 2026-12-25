@@ -1,80 +1,108 @@
 ---
 import Admin from "../../layouts/Admin.astro";
-import { getEnv, paymentsMode } from "../../lib/env";
+import BarChart from "../../components/BarChart.astro";
+import { getEnv, paymentRoute } from "../../lib/env";
 import { eventStats, STATUS_PILL } from "../../lib/admin";
-import { url, money, moneyExact, fmtDate, nowIso } from "../../lib/util";
+import { url, money, moneyExact, fmtDate, fmtDateTime, nowIso } from "../../lib/util";
 import type { EventRow } from "../../lib/inventory";
 
 const env = getEnv(Astro.locals);
-const showPast = Astro.url.searchParams.get("past") === "1";
-const { results: events } = await env.DB.prepare(
-  showPast
-    ? "SELECT * FROM events ORDER BY starts_at DESC"
-    : "SELECT * FROM events WHERE status <> 'archived' AND COALESCE(ends_at, starts_at) > strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days') ORDER BY starts_at",
-).all<EventRow>();
-const stats = await Promise.all(events.map((e) => eventStats(env.DB, e.id)));
-const totals = stats.reduce((a, s) => ({ sold: a.sold + s.sold + s.comps, revenue: a.revenue + s.revenue, orders: a.orders + s.orders }), { sold: 0, revenue: 0, orders: 0 });
-const recent = (await env.DB.prepare(
-  `SELECT o.public_id, o.id, o.name, o.total_pence, o.status, o.created_at, e.name AS event_name,
+const org = (Astro.locals as any).org;
+const orgId = org.id;
+const cur = org.currency || "gbp";
+const days = Math.min(365, Math.max(7, Number(Astro.url.searchParams.get("days") || 30)));
+const since = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+const prevSince = new Date(Date.now() - 2 * days * 864e5).toISOString().slice(0, 10);
+
+const [cur1, prev1] = await Promise.all([since, prevSince].map((from, i) => env.DB.prepare(
+  `SELECT COUNT(DISTINCT o.id) AS orders, COALESCE(SUM(o.total_pence),0) AS gross, COALESCE(SUM(o.fee_pence),0) AS fees,
+     COALESCE(SUM((SELECT SUM(quantity) FROM order_items WHERE order_id = o.id)),0) AS tickets
+   FROM orders o JOIN events e ON e.id = o.event_id
+   WHERE e.org_id = ? AND o.status = 'paid' AND substr(o.paid_at,1,10) >= ? ${i === 1 ? "AND substr(o.paid_at,1,10) < ?" : ""}`,
+).bind(orgId, from, ...(i === 1 ? [since] : [])).first<any>()));
+const { results: daily } = await env.DB.prepare(
+  `SELECT substr(o.paid_at,1,10) AS d, SUM(o.total_pence) AS gross, SUM((SELECT SUM(quantity) FROM order_items WHERE order_id = o.id)) AS q
+   FROM orders o JOIN events e ON e.id = o.event_id WHERE e.org_id = ? AND o.status = 'paid' AND substr(o.paid_at,1,10) >= ? GROUP BY d`,
+).bind(orgId, since).all<any>();
+const byDay = new Map(daily.map((d) => [d.d, d]));
+const points = Array.from({ length: days }, (_, i) => {
+  const d = new Date(Date.now() - (days - 1 - i) * 864e5).toISOString().slice(0, 10);
+  const row = byDay.get(d);
+  const label = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date(d));
+  return { label, value: (row?.gross || 0) / 100, tip: `${label}: ${moneyExact(row?.gross || 0, cur)}, ${row?.q || 0} tickets` };
+});
+const { results: upcoming } = await env.DB.prepare(
+  "SELECT * FROM events WHERE org_id = ? AND status <> 'archived' AND COALESCE(ends_at, starts_at) > ? ORDER BY starts_at LIMIT 6",
+).bind(orgId, nowIso()).all<EventRow>();
+const upStats = await Promise.all(upcoming.map((e) => eventStats(env.DB, e.id)));
+const { results: recent } = await env.DB.prepare(
+  `SELECT o.id, o.public_id, o.name, o.email, o.total_pence, o.status, o.created_at, o.paid_at, e.name AS event_name, e.currency,
      (SELECT SUM(quantity) FROM order_items WHERE order_id = o.id) AS qty
-   FROM orders o JOIN events e ON e.id = o.event_id WHERE o.status IN ('paid','comp','refunded') ORDER BY o.id DESC LIMIT 8`,
-).all<any>()).results;
-const mode = paymentsMode(env);
+   FROM orders o JOIN events e ON e.id = o.event_id WHERE e.org_id = ? AND o.status IN ('paid','comp','refunded') ORDER BY o.id DESC LIMIT 8`,
+).bind(orgId).all<any>();
+const route = paymentRoute(env, org);
+const delta = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 100) : null);
+const kpis = [
+  { label: "Gross sales", value: moneyExact(cur1.gross, cur), d: delta(cur1.gross, prev1.gross) },
+  { label: "Tickets sold", value: String(cur1.tickets), d: delta(cur1.tickets, prev1.tickets) },
+  { label: "Orders", value: String(cur1.orders), d: delta(cur1.orders, prev1.orders) },
+  { label: "Average order", value: moneyExact(cur1.orders ? Math.round(cur1.gross / cur1.orders) : 0, cur), d: null },
+];
+const fmtAxis = (v: number) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(Math.round(v)));
 ---
-<Admin title="Events">
-  {mode !== "stripe" && (
-    <div class="notice warn">
-      {mode === "demo" ? "Payments are in test mode: checkout uses a pretend payment page." : "Payments aren't connected yet, so paid tickets can't be sold."}
-      {" "}<a href={url("/admin/settings")}>See setup</a>
-    </div>
-  )}
-  <div class="spread">
-    <h1>Events</h1>
+<Admin title="Dashboard" section="dashboard">
+  <div class="page-head">
+    <div><h1 style="margin:0">Dashboard</h1><p>{org.name} · last {days} days</p></div>
     <div class="row">
-      <a class="btn secondary small" href={url(showPast ? "/admin" : "/admin?past=1")}>{showPast ? "Upcoming only" : "Show all"}</a>
-      <a class="btn" href={url("/admin/events/new")}>New event</a>
+      <form class="row"><select name="days" onchange="this.form.submit()" style="width:auto">{[7, 30, 90, 365].map((d) => <option value={d} selected={d === days}>Last {d} days</option>)}</select></form>
+      <a class="btn" href={url("/admin/events/new")}>+ New event</a>
     </div>
   </div>
-  <div class="stats">
-    <div class="stat"><b>{totals.sold}</b><span>tickets issued (listed events)</span></div>
-    <div class="stat"><b>{moneyExact(totals.revenue)}</b><span>taken</span></div>
-    <div class="stat"><b>{totals.orders}</b><span>paid orders</span></div>
-  </div>
-  {events.length === 0 && <div class="card"><p>No events yet.</p><a class="btn" href={url("/admin/events/new")}>Create your first event</a></div>}
-  <div class="stack">
-    {events.map((e, i) => {
-      const s = stats[i];
-      const issued = s.sold + s.comps;
-      const pct = e.capacity ? Math.min(100, Math.round((issued / e.capacity) * 100)) : 0;
-      return (
-        <a class="card" href={url(`/admin/events/${e.id}`)} style="display:block;text-decoration:none;color:inherit">
-          <div class="spread">
-            <div>
-              <h2 style="margin:0">{e.name}</h2>
-              <div class="muted small">{fmtDate(e.starts_at)} · {e.venue}</div>
-            </div>
-            <span class={`pill ${STATUS_PILL[e.status] || ""}`}>{e.status}</span>
-          </div>
-          <div class="row small" style="margin-top:10px;gap:20px">
-            <span><b>{issued}</b>{e.capacity ? ` / ${e.capacity}` : ""} tickets</span>
-            <span><b>{moneyExact(s.revenue)}</b> taken</span>
-            {s.held > 0 && <span class="muted">{s.held} held right now</span>}
-            {s.checkedIn > 0 && <span>{s.checkedIn} checked in</span>}
-          </div>
-          {e.capacity ? <div class="bar" style="margin-top:8px"><i style={`width:${pct}%`}></i></div> : null}
-        </a>
-      );
-    })}
-  </div>
-  {recent.length > 0 && (
-    <div class="card" style="margin-top:20px">
-      <h2>Latest orders</h2>
-      <div class="table-wrap"><table class="data">
-        <tr><th>Who</th><th>Event</th><th class="num">Tickets</th><th class="num">Total</th><th>Status</th></tr>
-        {recent.map((o) => (
-          <tr><td><a href={url(`/admin/orders/${o.id}`)}>{o.name}</a></td><td>{o.event_name}</td><td class="num">{o.qty}</td><td class="num">{money(o.total_pence)}</td><td><span class={`pill ${STATUS_PILL[o.status]}`}>{o.status}</span></td></tr>
-        ))}
-      </table></div>
-    </div>
+  {route.mode !== "stripe" && (
+    <div class="notice warn">{route.mode === "demo" ? "Test mode: checkout uses a pretend payment page, no money moves." : route.reason} <a href={url("/admin/payments")}>Set up payments</a></div>
   )}
+  <div class="kpis">
+    {kpis.map((k) => (
+      <div class="stat"><span>{k.label}</span><b>{k.value}{k.d != null && <span class="delta" style={k.d < 0 ? "color:var(--bad)" : ""}>{k.d >= 0 ? "↑" : "↓"} {Math.abs(k.d)}%</span>}</b></div>
+    ))}
+  </div>
+  <div class="card" style="margin-bottom:18px">
+    <div class="spread"><h2 style="margin:0">Sales</h2><span class="muted small">{moneyExact(cur1.gross, cur)} gross{cur1.fees ? `, incl. ${moneyExact(cur1.fees, cur)} booking fees` : ""}</span></div>
+    <BarChart points={points} format={fmtAxis} />
+  </div>
+  <div class="grid-2">
+    <div class="card">
+      <div class="spread"><h2 style="margin:0">Upcoming events</h2><a href={url("/admin/events")} class="small">All events</a></div>
+      {upcoming.length === 0 ? <div class="empty">No upcoming events. <a href={url("/admin/events/new")}>Create one</a></div> : (
+        <table class="data" style="margin-top:10px">
+          <tr><th>Event</th><th>Sold</th><th class="num">Gross</th></tr>
+          {upcoming.map((e, i) => {
+            const s = upStats[i]; const issued = s.sold + s.comps;
+            return (
+              <tr>
+                <td><a href={url(`/admin/events/${e.id}`)}><b>{e.name}</b></a><div class="tiny muted">{fmtDate(e.starts_at)} · <span class={`pill ${STATUS_PILL[e.status]}`} style="font-size:11px">{e.status}</span></div></td>
+                <td style="min-width:120px">{issued}{e.capacity ? ` / ${e.capacity}` : ""}{e.capacity ? <div class="bar" style="margin-top:4px"><i style={`width:${Math.min(100, (issued / e.capacity) * 100)}%`}></i></div> : null}</td>
+                <td class="num">{moneyExact(s.revenue, e.currency)}</td>
+              </tr>
+            );
+          })}
+        </table>
+      )}
+    </div>
+    <div class="card">
+      <div class="spread"><h2 style="margin:0">Latest orders</h2><a href={url("/admin/orders")} class="small">All orders</a></div>
+      {recent.length === 0 ? <div class="empty">No orders yet.</div> : (
+        <table class="data" style="margin-top:10px">
+          <tr><th>Customer</th><th>Event</th><th class="num">Total</th></tr>
+          {recent.map((o) => (
+            <tr>
+              <td><a href={url(`/admin/orders/${o.id}`)}>{o.name}</a><div class="tiny muted">{fmtDateTime(o.paid_at || o.created_at)}</div></td>
+              <td class="small">{o.event_name}<div class="tiny muted">{o.qty} ticket{o.qty === 1 ? "" : "s"}</div></td>
+              <td class="num">{money(o.total_pence, o.currency)}<div><span class={`pill ${STATUS_PILL[o.status]}`} style="font-size:11px">{o.status}</span></div></td>
+            </tr>
+          ))}
+        </table>
+      )}
+    </div>
+  </div>
 </Admin>

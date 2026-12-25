@@ -1,4 +1,5 @@
 ---
+import { getOrg } from "../../../lib/org";
 import Base from "../../../layouts/Base.astro";
 import { getEnv, brand } from "../../../lib/env";
 import { loadEvent, eventSaleState } from "../../../lib/inventory";
@@ -8,6 +9,7 @@ import { url, fmtDateTime } from "../../../lib/util";
 const env = getEnv(Astro.locals);
 const ev = await loadEvent(env.DB, { slug: Astro.params.slug! });
 if (!ev || ev.status !== "published") return new Response("Event not found", { status: 404 });
+const org = await getOrg(env.DB, ev.org_id);
 if (!ev.queue_enabled) return Astro.redirect(url(`/e/${ev.slug}`));
 const sale = eventSaleState(ev);
 if (sale === "ended") return Astro.redirect(url(`/e/${ev.slug}`));
@@ -15,7 +17,7 @@ await joinQueue(env.DB, ev, Astro.cookies);
 const s = await queueStatus(env.DB, ev, Astro.cookies);
 if (s.state === "admitted") return Astro.redirect(url(`/e/${ev.slug}#tickets`));
 ---
-<Base title={`Queue · ${ev.name}`} brandName={brand(env)} noindex>
+<Base title={`Queue · ${ev.name}`} org={org} noindex>
   <main class="narrow" style="text-align:center">
     <h1>You're in the queue</h1>
     <p class="muted">{ev.name}</p>

@@ -27,8 +27,11 @@ if (Astro.request.method === "POST") {
     await db.prepare("INSERT INTO price_tiers (ticket_type_id, name, price_pence, sort) VALUES (?, 'Standard', ?, 0)").bind(t!.id, poundsToPence(s("price"))).run();
     ok = "Ticket type added.";
   } else if (action === "save_type" && (await ownsType(typeId))) {
-    await db.prepare("UPDATE ticket_types SET name = ?, description = ?, capacity = ?, max_per_order = ?, sort = ?, hidden = ? WHERE id = ?")
-      .bind(s("name") || "Ticket", s("description") || null, intOrNull(s("capacity")), intOrNull(s("max_per_order")), intOrNull(s("sort")) ?? 0, f.get("hidden") ? 1 : 0, typeId).run();
+    await db.prepare(`UPDATE ticket_types SET name = ?, description = ?, capacity = ?, max_per_order = ?, sort = ?, hidden = ?,
+        min_per_order = ?, access_code = ?, sale_starts_at = ?, sale_ends_at = ?, names_required = ?, admits = ? WHERE id = ?`)
+      .bind(s("name") || "Ticket", s("description") || null, intOrNull(s("capacity")), intOrNull(s("max_per_order")), intOrNull(s("sort")) ?? 0, f.get("hidden") ? 1 : 0,
+        intOrNull(s("min_per_order")), s("access_code").toUpperCase().replace(/[^A-Z0-9_-]/g, "") || null, localToUtc(s("sale_starts_at")), localToUtc(s("sale_ends_at")),
+        f.get("names_required") ? 1 : 0, Math.max(1, intOrNull(s("admits")) ?? 1), typeId).run();
     ok = "Saved.";
   } else if (action === "delete_type" && (await ownsType(typeId))) {
     if (await used("ticket_type_id", typeId)) error = "That ticket type has orders, so hide it instead of deleting it.";
@@ -53,7 +56,7 @@ const { types } = await eventAvailability(db, ev);
   {error && <div class="notice bad">{error}</div>}
   <div class="card" style="margin-bottom:16px">
     <h2>How pricing works</h2>
-    <p class="small muted" style="margin:0">Each ticket type has one or more <b>releases</b> (early bird, second release, final release and so on). They sell in order, top to bottom. The next one kicks in automatically when the one before sells its quantity, or when its start date arrives. A release with no quantity sells until a capacity limit is hit. If someone buys across the boundary (4 tickets with 2 early birds left), they get 2 at each price. Prices include VAT if you charge it.</p>
+    <p class="small muted" style="margin:0">Each ticket type has one or more <b>releases</b> (early bird, second release, final release and so on). For one simple price, just keep a single release. With several, they sell in order, top to bottom. The next one kicks in automatically when the one before sells its quantity, or when its start date arrives. A release with no quantity sells until a capacity limit is hit. If someone buys across the boundary (4 tickets with 2 early birds left), they get 2 at each price. Prices include VAT if you charge it.</p>
   </div>
 
   {types.map((t) => (
@@ -67,12 +70,23 @@ const { types } = await eventAvailability(db, ev);
         <div class="fields">
           <div class="field"><label>Capacity for this type</label><input name="capacity" type="number" min="0" value={t.capacity ?? ""} placeholder="shares the event total" /></div>
           <div class="field"><label>Max per order</label><input name="max_per_order" type="number" min="1" value={t.max_per_order ?? ""} placeholder={`event default (${ev.max_per_order})`} /></div>
+          <div class="field"><label>Min per order</label><input name="min_per_order" type="number" min="1" value={t.min_per_order ?? ""} placeholder="1" /></div>
+          <div class="field"><label>People per ticket</label><input name="admits" type="number" min="1" value={t.admits ?? 1} /><div class="hint">e.g. 4 for a table or group ticket</div></div>
           <div class="field"><label>Order on page</label><input name="sort" type="number" value={t.sort} /></div>
         </div>
+        <details class="more" open={!!(t.sale_starts_at || t.sale_ends_at || t.access_code || t.names_required)}>
+        <summary>More options: sale dates, access code, names on tickets</summary>
+        <div class="fields">
+          <div class="field"><label>On sale from (optional)</label><input name="sale_starts_at" type="datetime-local" value={utcToLocal(t.sale_starts_at)} /></div>
+          <div class="field"><label>Off sale at (optional)</label><input name="sale_ends_at" type="datetime-local" value={utcToLocal(t.sale_ends_at)} /></div>
+          <div class="field"><label>Access code (optional)</label><input name="access_code" value={t.access_code ?? ""} style="text-transform:uppercase" placeholder="e.g. MEMBERS" /><div class="hint">Hidden until a buyer enters this code. Share links like /e/{ev.slug}?code=MEMBERS</div></div>
+        </div>
+        <label class="check" style="margin-bottom:10px"><input type="checkbox" name="names_required" checked={!!t.names_required} /> Ask for a name on every ticket</label>
+        </details>
         <div class="spread">
           <label class="check"><input type="checkbox" name="hidden" checked={!!t.hidden} /> Hidden from the public page</label>
           <div class="row">
-            <span class="muted small">{t.reserved} issued or held · {t.available >= 9999 ? "no limit" : `${t.available} available now`}</span>
+            <span class="muted small">{t.reserved} issued or held · {ev.status !== "published" ? "not on sale until published" : t.available >= 9999 ? "no limit" : `${t.available} available now`}</span>
             <button class="btn small" name="action" value="save_type">Save</button>
             <button class="btn ghost small" name="action" value="delete_type" onclick="return confirm('Delete this ticket type?')">Delete</button>
           </div>
@@ -81,7 +95,7 @@ const { types } = await eventAvailability(db, ev);
 
       <h3 style="margin-top:18px">Releases</h3>
       <div class="table-wrap"><div style="min-width:860px">
-        <div class="tier-row small muted"><span>Name</span><span>Price (£)</span><span>Quantity</span><span>Starts (UK)</span><span>Ends (UK)</span><span>Order</span><span>Sold</span><span></span></div>
+        <div class="tier-row small muted"><span>Name</span><span>Price ({(ev.currency || "gbp").toUpperCase()})</span><span>Quantity</span><span>Starts (UK)</span><span>Ends (UK)</span><span>Order</span><span>Sold</span><span></span></div>
         {t.tiers.map((r) => (
               <form method="post" class="tier-row">
                 <input type="hidden" name="tier_id" value={r.id} />
@@ -100,11 +114,11 @@ const { types } = await eventAvailability(db, ev);
         ))}
       </div></div>
       <details style="margin-top:10px">
-        <summary class="small" style="cursor:pointer;color:var(--accent)">Add a release</summary>
+        <summary class="small" style="cursor:pointer;color:var(--accent)">Add a release (early bird, tiered pricing)</summary>
         <form method="post" class="fields" style="margin-top:10px;align-items:end">
           <input type="hidden" name="type_id" value={t.id} />
           <div class="field"><label>Name</label><input name="name" placeholder="Second release" /></div>
-          <div class="field"><label>Price (£)</label><input name="price" inputmode="decimal" placeholder="10.00" /></div>
+          <div class="field"><label>Price</label><input name="price" inputmode="decimal" placeholder="10.00" /></div>
           <div class="field"><label>Quantity</label><input name="quantity" type="number" min="0" placeholder="no limit" /></div>
           <div class="field"><label>Starts (optional)</label><input name="starts_at" type="datetime-local" /></div>
           <div class="field"><label>Ends (optional)</label><input name="ends_at" type="datetime-local" /></div>
@@ -120,7 +134,7 @@ const { types } = await eventAvailability(db, ev);
     <form method="post" class="fields" style="align-items:end">
       <div class="field"><label>Name</label><input name="name" required placeholder="VIP" /></div>
       <div class="field"><label>Description</label><input name="description" /></div>
-      <div class="field"><label>Price (£)</label><input name="price" inputmode="decimal" placeholder="15.00" /></div>
+      <div class="field"><label>Price ({(ev.currency || "gbp").toUpperCase()})</label><input name="price" inputmode="decimal" placeholder="15.00" /></div>
       <div class="field"><button class="btn" name="action" value="add_type">Add ticket type</button></div>
     </form>
   </div>

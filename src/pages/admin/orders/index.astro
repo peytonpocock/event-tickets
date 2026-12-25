@@ -1,0 +1,64 @@
+---
+import Admin from "../../../layouts/Admin.astro";
+import { getEnv } from "../../../lib/env";
+import { STATUS_PILL, csv } from "../../../lib/admin";
+import { url, money, fmtDateTime } from "../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const org = (Astro.locals as any).org;
+const q = (Astro.url.searchParams.get("q") || "").trim();
+const status = Astro.url.searchParams.get("status") || "done";
+const eventId = Number(Astro.url.searchParams.get("event") || 0);
+const page = Math.max(0, Number(Astro.url.searchParams.get("page") || 0));
+const binds: unknown[] = [org.id];
+let where = "";
+if (status === "done") where += " AND o.status IN ('paid','comp','refunded')";
+else if (status !== "all") { where += " AND o.status = ?"; binds.push(status); }
+if (eventId) { where += " AND o.event_id = ?"; binds.push(eventId); }
+if (q) { where += " AND (o.name LIKE ? OR o.email LIKE ? OR o.public_id = ? OR o.id IN (SELECT order_id FROM tickets WHERE code = ?))"; binds.push(`%${q}%`, `%${q}%`, q.toUpperCase(), q.toUpperCase()); }
+const sql = `SELECT o.*, e.name AS event_name, e.currency, (SELECT SUM(quantity) FROM order_items WHERE order_id = o.id) AS qty
+  FROM orders o JOIN events e ON e.id = o.event_id WHERE e.org_id = ? ${where} ORDER BY o.id DESC`;
+if (Astro.url.searchParams.get("format") === "csv") {
+  const { results } = await env.DB.prepare(sql + " LIMIT 20000").bind(...binds).all<any>();
+  const body = csv([["order", "event", "status", "name", "email", "phone", "tickets", "total", "currency", "created", "paid"],
+    ...results.map((o) => [o.public_id, o.event_name, o.status, o.name, o.email, o.phone, o.qty, (o.total_pence / 100).toFixed(2), o.currency, o.created_at, o.paid_at])]);
+  return new Response("\ufeff" + body, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="orders.csv"' } });
+}
+const { results: orders } = await env.DB.prepare(sql + " LIMIT 51 OFFSET ?").bind(...binds, page * 50).all<any>();
+const { results: events } = await env.DB.prepare("SELECT id, name FROM events WHERE org_id = ? ORDER BY starts_at DESC LIMIT 100").bind(org.id).all<any>();
+const statuses = [["done", "Completed"], ["paid", "Paid"], ["comp", "Guest list"], ["pending", "In checkout"], ["refunded", "Refunded"], ["cancelled", "Cancelled"], ["expired", "Hold expired"], ["all", "All"]];
+const qs = (o: Record<string, string | number>) => url(`/admin/orders?${new URLSearchParams({ q, status, event: String(eventId || ""), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)])) })}`);
+---
+<Admin title="Orders" section="orders">
+  <div class="page-head">
+    <div><h1 style="margin:0">Orders</h1><p>Every order across {org.name}'s events.</p></div>
+    <a class="btn secondary" href={qs({ format: "csv" })}>Export CSV</a>
+  </div>
+  <form class="row" style="margin-bottom:12px">
+    <input name="q" value={q} placeholder="Search name, email, order or ticket code" style="max-width:320px" />
+    <select name="event" style="max-width:240px"><option value="">All events</option>{events.map((e) => <option value={e.id} selected={e.id === eventId}>{e.name}</option>)}</select>
+    <select name="status" style="max-width:180px">{statuses.map(([v, l]) => <option value={v} selected={v === status}>{l}</option>)}</select>
+    <button class="btn secondary">Filter</button>
+  </form>
+  <div class="card table-wrap" style="padding:0">
+    <table class="data">
+      <tr><th>Order</th><th>Customer</th><th>Event</th><th class="num">Tickets</th><th class="num">Total</th><th>Status</th><th>Date</th></tr>
+      {orders.slice(0, 50).map((o) => (
+        <tr>
+          <td><a href={url(`/admin/orders/${o.id}`)} style="font-family:ui-monospace,monospace">{o.public_id}</a></td>
+          <td>{o.name}<div class="tiny muted">{o.email}</div></td>
+          <td class="small">{o.event_name}</td>
+          <td class="num">{o.qty}</td>
+          <td class="num">{money(o.total_pence, o.currency)}</td>
+          <td><span class={`pill ${STATUS_PILL[o.status] || ""}`}>{o.status}</span></td>
+          <td class="small">{fmtDateTime(o.paid_at || o.created_at)}</td>
+        </tr>
+      ))}
+      {orders.length === 0 && <tr><td colspan="7"><div class="empty">No orders match.</div></td></tr>}
+    </table>
+  </div>
+  <div class="row" style="margin-top:12px">
+    {page > 0 && <a class="btn secondary small" href={qs({ page: page - 1 })}>← Newer</a>}
+    {orders.length > 50 && <a class="btn secondary small" href={qs({ page: page + 1 })}>Older →</a>}
+  </div>
+</Admin>

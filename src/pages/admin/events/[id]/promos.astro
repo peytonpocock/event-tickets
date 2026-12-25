@@ -59,7 +59,7 @@ const uses = await Promise.all(promos.map((p) => promoUses(env.DB, p.id)));
         {promos.map((p, i) => (
           <tr style={p.active ? "" : "opacity:.5"}>
             <td><b>{p.code}</b></td>
-            <td>{p.percent_off ? `${p.percent_off}%` : ""}{p.amount_off_pence ? `${moneyExact(p.amount_off_pence)} per ticket` : ""}</td>
+            <td>{p.percent_off ? `${p.percent_off}%` : ""}{p.amount_off_pence ? `${moneyExact(p.amount_off_pence, ev.currency)} per ticket` : ""}</td>
             <td class="num">{uses[i]}{p.max_uses ? ` / ${p.max_uses}` : ""}</td>
             <td class="small">{p.starts_at ? fmtDateTime(p.starts_at) : "now"} to {p.ends_at ? fmtDateTime(p.ends_at) : "the end"}</td>
             <td><form method="post"><input type="hidden" name="promo_id" value={p.id} /><button class="btn ghost small" name="action" value="toggle">{p.active ? "Turn off" : "Turn on"}</button></form></td>

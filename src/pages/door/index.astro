@@ -30,11 +30,12 @@ const staff = await getStaff(env, Astro.cookies);
 const pin = await getDoorPin(env, Astro.cookies);
 if (!staff && pin) return Astro.redirect(url(`/door/scan?event=${pin.eventId}`));
 const { results: events } = await env.DB.prepare(
-  `SELECT * FROM events WHERE status <> 'archived' AND COALESCE(ends_at, starts_at) > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day') ORDER BY starts_at LIMIT 30`,
-).all<EventRow>();
+  `SELECT * FROM events WHERE status <> 'archived' AND COALESCE(ends_at, starts_at) > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')
+   ${staff && staff.orgId != null ? "AND org_id = ?" : ""} ORDER BY starts_at LIMIT 50`,
+).bind(...(staff && staff.orgId != null ? [staff.orgId] : [])).all<EventRow>();
 const pinEvents = events.filter((e) => e.door_pin_hash);
 ---
-<Base title="Door" brandName={`${brand(env)} door`} noindex>
+<Base title="Door" brandName="Door app" noindex>
   <link rel="manifest" href={url("/door/manifest.webmanifest")} slot="head" />
   <main class="narrow" style="max-width:480px">
     <h1>Door team</h1>
