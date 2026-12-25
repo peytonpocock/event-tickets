@@ -1,0 +1,53 @@
+---
+import Base from "../../../layouts/Base.astro";
+import { getEnv, brand } from "../../../lib/env";
+import { loadEvent, eventSaleState } from "../../../lib/inventory";
+import { joinQueue, queueStatus } from "../../../lib/queue";
+import { url, fmtDateTime } from "../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const ev = await loadEvent(env.DB, { slug: Astro.params.slug! });
+if (!ev || ev.status !== "published") return new Response("Event not found", { status: 404 });
+if (!ev.queue_enabled) return Astro.redirect(url(`/e/${ev.slug}`));
+const sale = eventSaleState(ev);
+if (sale === "ended") return Astro.redirect(url(`/e/${ev.slug}`));
+await joinQueue(env.DB, ev, Astro.cookies);
+const s = await queueStatus(env.DB, ev, Astro.cookies);
+if (s.state === "admitted") return Astro.redirect(url(`/e/${ev.slug}#tickets`));
+---
+<Base title={`Queue · ${ev.name}`} brandName={brand(env)} noindex>
+  <main class="narrow" style="text-align:center">
+    <h1>You're in the queue</h1>
+    <p class="muted">{ev.name}</p>
+    <div class="card" style="margin:20px 0">
+      <div class="muted small">Your place in line</div>
+      <div id="pos" style="font-size:64px;font-weight:900;font-variant-numeric:tabular-nums">{s.position ?? "…"}</div>
+      <div class="muted small" id="total">{s.total ? `of ${s.total} waiting` : ""}</div>
+      {sale === "not_yet" && <p style="margin-top:14px">Tickets go on sale <b>{fmtDateTime(ev.on_sale_at)}</b>. When they do, places for everyone who joined early are drawn at random, then the line moves.</p>}
+      <div class="bar" style="margin-top:14px"><i id="bar" style="width:0%"></i></div>
+    </div>
+    <p><b>Keep this page open.</b> It updates by itself and takes you to the tickets when it's your turn. If you close it for more than a minute or so, you'll lose your place.</p>
+    <p class="hint" id="status"></p>
+  </main>
+  <script define:vars={{ api: url(`/api/queue/${ev.slug}`), next: url(`/e/${ev.slug}#tickets`) }}>
+    let first = null;
+    async function tick() {
+      try {
+        const r = await fetch(api, { method: "POST", cache: "no-store" });
+        const s = await r.json();
+        if (s.state === "admitted") { location.href = next; return; }
+        if (s.state === "closed") { location.href = next.replace("#tickets", ""); return; }
+        document.getElementById("pos").textContent = s.position;
+        document.getElementById("total").textContent = `of ${s.total} waiting`;
+        if (first == null) first = s.position;
+        const pct = first > 1 ? Math.max(0, Math.min(100, ((first - s.position) / (first - 1)) * 100)) : 0;
+        document.getElementById("bar").style.width = pct + "%";
+        document.getElementById("status").textContent = "Last checked " + new Date().toLocaleTimeString("en-GB");
+      } catch {
+        document.getElementById("status").textContent = "Connection hiccup, retrying…";
+      }
+      setTimeout(tick, 4000 + Math.random() * 3000);
+    }
+    setTimeout(tick, 3000);
+  </script>
+</Base>

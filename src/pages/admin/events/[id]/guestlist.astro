@@ -1,0 +1,43 @@
+---
+import { getEnv, brand } from "../../../../lib/env";
+import Base from "../../../../layouts/Base.astro";
+import { loadEvent } from "../../../../lib/inventory";
+import { fmtDate, fmtDateTime, url } from "../../../../lib/util";
+
+// Printable backup door list: every valid ticket, sorted by surname.
+const env = getEnv(Astro.locals);
+const id = Number(Astro.params.id);
+const ev = await loadEvent(env.DB, { id });
+if (!ev) return new Response("Not found", { status: 404 });
+const { results } = await env.DB.prepare(
+  `SELECT o.name, o.email, o.public_id, o.source, t.name AS type, k.code, k.checked_in_at
+   FROM tickets k JOIN orders o ON o.id = k.order_id JOIN ticket_types t ON t.id = k.ticket_type_id
+   WHERE k.event_id = ? AND k.status = 'valid' ORDER BY o.id, k.id`,
+).bind(id).all<any>();
+const surname = (n: string) => { const p = n.trim().split(/\s+/); return (p.length > 1 ? p[p.length - 1] + " " + p.slice(0, -1).join(" ") : n).toLowerCase(); };
+const groups = new Map<string, any[]>();
+for (const r of results) { const k = r.public_id; if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(r); }
+const rows = [...groups.values()].sort((a, b) => surname(a[0].name).localeCompare(surname(b[0].name)));
+---
+<Base title={`Door list · ${ev.name}`} head={false} noindex>
+  <main class="wrap">
+    <div class="spread no-print" style="margin-bottom:10px">
+      <a href={url(`/admin/events/${id}`)}>Back</a>
+      <button class="btn" onclick="print()">Print</button>
+    </div>
+    <h1 style="margin:0">{ev.name}: door list</h1>
+    <p class="muted">{fmtDate(ev.starts_at, { weekday: "long" })} · {results.length} tickets · printed {fmtDateTime(new Date().toISOString())}. Tick the box as people arrive. Codes are the last line of each ticket.</p>
+    <table class="data">
+      <tr><th style="width:30px">✓</th><th>Name</th><th>Tickets</th><th>Codes</th><th>Order</th></tr>
+      {rows.map((g) => (
+        <tr>
+          <td>{g.map(() => "☐").join(" ")}</td>
+          <td><b>{g[0].name}</b>{g[0].source === "comp" && " (guest list)"}</td>
+          <td>{g.length} × {[...new Set(g.map((x) => x.type))].join(", ")}</td>
+          <td style="font-family:monospace;font-size:12px">{g.map((x) => x.code + (x.checked_in_at ? " (in)" : "")).join(" ")}</td>
+          <td class="small">{g[0].public_id}</td>
+        </tr>
+      ))}
+    </table>
+  </main>
+</Base>

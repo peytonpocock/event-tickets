@@ -1,0 +1,60 @@
+---
+import Admin from "../../../../layouts/Admin.astro";
+import { getEnv } from "../../../../lib/env";
+import { loadEvent } from "../../../../lib/inventory";
+import { STATUS_PILL } from "../../../../lib/admin";
+import { url, money, fmtDateTime } from "../../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const id = Number(Astro.params.id);
+const ev = await loadEvent(env.DB, { id });
+if (!ev) return new Response("Not found", { status: 404 });
+const q = (Astro.url.searchParams.get("q") || "").trim();
+const status = Astro.url.searchParams.get("status") || "done";
+const page = Math.max(0, Number(Astro.url.searchParams.get("page") || 0));
+const statusSql = status === "all" ? "" : status === "done" ? "AND o.status IN ('paid','comp','refunded')" : "AND o.status = ?";
+const binds: unknown[] = [id];
+if (status !== "all" && status !== "done") binds.push(status);
+let search = "";
+if (q) {
+  search = "AND (o.name LIKE ? OR o.email LIKE ? OR o.public_id = ? OR o.id IN (SELECT order_id FROM tickets WHERE code = ?))";
+  binds.push(`%${q}%`, `%${q}%`, q.toUpperCase(), q.toUpperCase());
+}
+const { results: orders } = await env.DB.prepare(
+  `SELECT o.*, (SELECT SUM(quantity) FROM order_items WHERE order_id = o.id) AS qty,
+     (SELECT COUNT(*) FROM tickets WHERE order_id = o.id AND checked_in_at IS NOT NULL) AS checked,
+     (SELECT code FROM promo_codes WHERE id = o.promo_code_id) AS promo
+   FROM orders o WHERE o.event_id = ? ${statusSql} ${search} ORDER BY o.id DESC LIMIT 101 OFFSET ?`,
+).bind(...binds, page * 100).all<any>();
+const more = orders.length > 100;
+const statuses = [["done", "Paid, guest list and refunded"], ["paid", "Paid"], ["comp", "Guest list"], ["pending", "Checking out"], ["refunded", "Refunded"], ["cancelled", "Cancelled"], ["expired", "Hold ran out"], ["all", "Everything"]];
+---
+<Admin title={`Orders · ${ev.name}`} event={ev} tab="orders">
+  <form class="row" style="margin-bottom:14px">
+    <input name="q" value={q} placeholder="Search name, email, order or ticket code" style="max-width:340px" />
+    <select name="status" style="max-width:240px">{statuses.map(([v, l]) => <option value={v} selected={v === status}>{l}</option>)}</select>
+    <button class="btn secondary">Search</button>
+    <a class="btn ghost" href={url(`/admin/events/${id}/export.csv?type=orders`)}>Download CSV</a>
+  </form>
+  <div class="card table-wrap">
+    <table class="data">
+      <tr><th>Order</th><th>Name</th><th>Email</th><th class="num">Tickets</th><th class="num">Total</th><th>Status</th><th>When</th><th class="num">In</th></tr>
+      {orders.slice(0, 100).map((o) => (
+        <tr>
+          <td><a href={url(`/admin/orders/${o.id}`)}>{o.public_id}</a></td>
+          <td>{o.name}</td><td class="small">{o.email}</td>
+          <td class="num">{o.qty}</td>
+          <td class="num">{money(o.total_pence)}{o.promo ? <div class="tiny muted">{o.promo}</div> : null}</td>
+          <td><span class={`pill ${STATUS_PILL[o.status] || ""}`}>{o.status}</span></td>
+          <td class="small">{fmtDateTime(o.paid_at || o.created_at)}</td>
+          <td class="num">{o.checked}/{o.qty}</td>
+        </tr>
+      ))}
+      {orders.length === 0 && <tr><td colspan="8" class="muted">No orders match.</td></tr>}
+    </table>
+  </div>
+  <div class="row" style="margin-top:12px">
+    {page > 0 && <a class="btn secondary small" href={url(`/admin/events/${id}/orders?q=${encodeURIComponent(q)}&status=${status}&page=${page - 1}`)}>Newer</a>}
+    {more && <a class="btn secondary small" href={url(`/admin/events/${id}/orders?q=${encodeURIComponent(q)}&status=${status}&page=${page + 1}`)}>Older</a>}
+  </div>
+</Admin>

@@ -1,0 +1,80 @@
+---
+import Admin from "../../layouts/Admin.astro";
+import { getEnv, paymentsMode } from "../../lib/env";
+import { eventStats, STATUS_PILL } from "../../lib/admin";
+import { url, money, moneyExact, fmtDate, nowIso } from "../../lib/util";
+import type { EventRow } from "../../lib/inventory";
+
+const env = getEnv(Astro.locals);
+const showPast = Astro.url.searchParams.get("past") === "1";
+const { results: events } = await env.DB.prepare(
+  showPast
+    ? "SELECT * FROM events ORDER BY starts_at DESC"
+    : "SELECT * FROM events WHERE status <> 'archived' AND COALESCE(ends_at, starts_at) > strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days') ORDER BY starts_at",
+).all<EventRow>();
+const stats = await Promise.all(events.map((e) => eventStats(env.DB, e.id)));
+const totals = stats.reduce((a, s) => ({ sold: a.sold + s.sold + s.comps, revenue: a.revenue + s.revenue, orders: a.orders + s.orders }), { sold: 0, revenue: 0, orders: 0 });
+const recent = (await env.DB.prepare(
+  `SELECT o.public_id, o.id, o.name, o.total_pence, o.status, o.created_at, e.name AS event_name,
+     (SELECT SUM(quantity) FROM order_items WHERE order_id = o.id) AS qty
+   FROM orders o JOIN events e ON e.id = o.event_id WHERE o.status IN ('paid','comp','refunded') ORDER BY o.id DESC LIMIT 8`,
+).all<any>()).results;
+const mode = paymentsMode(env);
+---
+<Admin title="Events">
+  {mode !== "stripe" && (
+    <div class="notice warn">
+      {mode === "demo" ? "Payments are in test mode: checkout uses a pretend payment page." : "Payments aren't connected yet, so paid tickets can't be sold."}
+      {" "}<a href={url("/admin/settings")}>See setup</a>
+    </div>
+  )}
+  <div class="spread">
+    <h1>Events</h1>
+    <div class="row">
+      <a class="btn secondary small" href={url(showPast ? "/admin" : "/admin?past=1")}>{showPast ? "Upcoming only" : "Show all"}</a>
+      <a class="btn" href={url("/admin/events/new")}>New event</a>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat"><b>{totals.sold}</b><span>tickets issued (listed events)</span></div>
+    <div class="stat"><b>{moneyExact(totals.revenue)}</b><span>taken</span></div>
+    <div class="stat"><b>{totals.orders}</b><span>paid orders</span></div>
+  </div>
+  {events.length === 0 && <div class="card"><p>No events yet.</p><a class="btn" href={url("/admin/events/new")}>Create your first event</a></div>}
+  <div class="stack">
+    {events.map((e, i) => {
+      const s = stats[i];
+      const issued = s.sold + s.comps;
+      const pct = e.capacity ? Math.min(100, Math.round((issued / e.capacity) * 100)) : 0;
+      return (
+        <a class="card" href={url(`/admin/events/${e.id}`)} style="display:block;text-decoration:none;color:inherit">
+          <div class="spread">
+            <div>
+              <h2 style="margin:0">{e.name}</h2>
+              <div class="muted small">{fmtDate(e.starts_at)} · {e.venue}</div>
+            </div>
+            <span class={`pill ${STATUS_PILL[e.status] || ""}`}>{e.status}</span>
+          </div>
+          <div class="row small" style="margin-top:10px;gap:20px">
+            <span><b>{issued}</b>{e.capacity ? ` / ${e.capacity}` : ""} tickets</span>
+            <span><b>{moneyExact(s.revenue)}</b> taken</span>
+            {s.held > 0 && <span class="muted">{s.held} held right now</span>}
+            {s.checkedIn > 0 && <span>{s.checkedIn} checked in</span>}
+          </div>
+          {e.capacity ? <div class="bar" style="margin-top:8px"><i style={`width:${pct}%`}></i></div> : null}
+        </a>
+      );
+    })}
+  </div>
+  {recent.length > 0 && (
+    <div class="card" style="margin-top:20px">
+      <h2>Latest orders</h2>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Who</th><th>Event</th><th class="num">Tickets</th><th class="num">Total</th><th>Status</th></tr>
+        {recent.map((o) => (
+          <tr><td><a href={url(`/admin/orders/${o.id}`)}>{o.name}</a></td><td>{o.event_name}</td><td class="num">{o.qty}</td><td class="num">{money(o.total_pence)}</td><td><span class={`pill ${STATUS_PILL[o.status]}`}>{o.status}</span></td></tr>
+        ))}
+      </table></div>
+    </div>
+  )}
+</Admin>

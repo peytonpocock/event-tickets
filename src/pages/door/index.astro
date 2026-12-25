@@ -1,0 +1,73 @@
+---
+import Base from "../../layouts/Base.astro";
+import { getEnv, brand } from "../../lib/env";
+import { getStaff, getDoorPin, verifyPassword, setDoorPinSession, clearSessions, login, setStaffSession } from "../../lib/auth";
+import { url, fmtDate, fmtTime } from "../../lib/util";
+import type { EventRow } from "../../lib/inventory";
+
+const env = getEnv(Astro.locals);
+let error = "";
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  await new Promise((r) => setTimeout(r, 500));
+  if (f.get("action") === "logout") { clearSessions(Astro.cookies); return Astro.redirect(url("/door"), 303); }
+  if (f.get("action") === "team") {
+    const who = await login(env, String(f.get("email") || ""), String(f.get("password") || ""));
+    if (who) { await setStaffSession(env, Astro.cookies, who); return Astro.redirect(url("/door"), 303); }
+    error = "That email and password don't match.";
+  } else {
+    const eventId = Number(f.get("event"));
+    const ev = await env.DB.prepare("SELECT id, door_pin_hash FROM events WHERE id = ?").bind(eventId).first<any>();
+    const name = String(f.get("name") || "").trim().slice(0, 40) || "Door";
+    if (ev && (await verifyPassword(String(f.get("pin") || ""), ev.door_pin_hash))) {
+      await setDoorPinSession(env, Astro.cookies, eventId, name);
+      return Astro.redirect(url(`/door/scan?event=${eventId}`), 303);
+    }
+    error = "Wrong PIN for that event.";
+  }
+}
+const staff = await getStaff(env, Astro.cookies);
+const pin = await getDoorPin(env, Astro.cookies);
+if (!staff && pin) return Astro.redirect(url(`/door/scan?event=${pin.eventId}`));
+const { results: events } = await env.DB.prepare(
+  `SELECT * FROM events WHERE status <> 'archived' AND COALESCE(ends_at, starts_at) > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day') ORDER BY starts_at LIMIT 30`,
+).all<EventRow>();
+const pinEvents = events.filter((e) => e.door_pin_hash);
+---
+<Base title="Door" brandName={`${brand(env)} door`} noindex>
+  <link rel="manifest" href={url("/door/manifest.webmanifest")} slot="head" />
+  <main class="narrow" style="max-width:480px">
+    <h1>Door team</h1>
+    {error && <div class="notice bad">{error}</div>}
+    {staff ? (
+      <div class="stack">
+        <p class="muted">Logged in as {staff.name}. Pick the event you're working.</p>
+        {events.map((e) => (
+          <a class="card" href={url(`/door/scan?event=${e.id}`)} style="display:block;text-decoration:none;color:inherit">
+            <b>{e.name}</b><div class="muted small">{fmtDate(e.starts_at)}, {fmtTime(e.starts_at)} · {e.venue}</div>
+          </a>
+        ))}
+        {events.length === 0 && <p>No upcoming events.</p>}
+        <form method="post"><button class="btn secondary small" name="action" value="logout">Log out</button></form>
+      </div>
+    ) : (
+      <div class="stack">
+        {pinEvents.length > 0 && (
+          <form method="post" class="card">
+            <h2>Event PIN</h2>
+            <div class="field"><label for="event">Event</label><select id="event" name="event">{pinEvents.map((e) => <option value={e.id}>{e.name}, {fmtDate(e.starts_at)}</option>)}</select></div>
+            <div class="field"><label for="name">Your name</label><input id="name" name="name" required maxlength="40" /></div>
+            <div class="field"><label for="pin">PIN</label><input id="pin" name="pin" inputmode="numeric" required autocomplete="off" /></div>
+            <button class="btn block" name="action" value="pin">Start scanning</button>
+          </form>
+        )}
+        <form method="post" class="card">
+          <h2>Team account</h2>
+          <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="username" /></div>
+          <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" required autocomplete="current-password" /></div>
+          <button class="btn block secondary" name="action" value="team">Log in</button>
+        </form>
+      </div>
+    )}
+  </main>
+</Base>

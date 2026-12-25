@@ -1,0 +1,49 @@
+---
+import Admin from "../../../../layouts/Admin.astro";
+import { getEnv } from "../../../../lib/env";
+import { loadEvent } from "../../../../lib/inventory";
+import { sendMail, layout } from "../../../../lib/email";
+import { url, absUrl, fmtDateTime, nowIso, esc } from "../../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const id = Number(Astro.params.id);
+const ev = await loadEvent(env.DB, { id });
+if (!ev) return new Response("Not found", { status: 404 });
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  const onlyNew = !!f.get("only_new");
+  const msg = String(f.get("message") || "").trim();
+  const { results } = await env.DB.prepare(`SELECT * FROM waitlist WHERE event_id = ? ${onlyNew ? "AND notified_at IS NULL" : ""} ORDER BY id LIMIT 500`).bind(id).all<any>();
+  const link = absUrl(env, Astro.request, `/e/${ev.slug}`);
+  let sent = 0;
+  for (const w of results) {
+    const st = await sendMail(env, {
+      to: w.email, subject: `Tickets available for ${ev.name}`,
+      text: `Hi${w.name ? " " + w.name : ""},\n\n${msg || "Some tickets have come back."}\n\nGet them here: ${link}\n\nFirst come, first served.`,
+      html: layout(env, `Tickets available for ${ev.name}`, `<p>Hi${w.name ? " " + esc(w.name) : ""},</p><p>${esc(msg || "Some tickets have come back.")}</p><p><a href="${link}" style="background:#f6a623;color:#14102a;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:bold">Get tickets</a></p><p style="font-size:13px;color:#555">First come, first served.</p>`),
+    });
+    if (st === "sent") { sent++; await env.DB.prepare("UPDATE waitlist SET notified_at = ? WHERE id = ?").bind(nowIso(), w.id).run(); }
+  }
+  return Astro.redirect(url(`/admin/events/${id}/waitlist?${sent ? "ok" : "err"}=${encodeURIComponent(sent ? `Emailed ${sent} people.` : "Nothing was sent. Is email set up?")}`), 303);
+}
+const { results: list } = await env.DB.prepare("SELECT * FROM waitlist WHERE event_id = ? ORDER BY id").bind(id).all<any>();
+---
+<Admin title={`Waiting list · ${ev.name}`} event={ev} tab="waitlist">
+  <div class="grid-2">
+    <form method="post" class="card">
+      <h2>Tell the waiting list</h2>
+      <p class="muted small">Use this when tickets come back, for example after refunds or a capacity increase.</p>
+      <div class="field"><label>Message</label><textarea name="message" rows="3" placeholder="We've released 20 more tickets."></textarea></div>
+      <label class="check" style="margin-bottom:12px"><input type="checkbox" name="only_new" checked /> Only people who haven't been emailed yet</label>
+      <button class="btn" onclick="return confirm('Send to the waiting list?')">Send email</button>
+    </form>
+    <div class="card table-wrap">
+      <h2>{list.length} waiting</h2>
+      <table class="data">
+        <tr><th>Name</th><th>Email</th><th>Joined</th><th>Emailed</th></tr>
+        {list.map((w) => <tr><td>{w.name}</td><td>{w.email}</td><td class="small">{fmtDateTime(w.created_at)}</td><td class="small">{w.notified_at ? fmtDateTime(w.notified_at) : ""}</td></tr>)}
+      </table>
+      <p style="margin-top:10px"><a href={url(`/admin/events/${id}/export.csv?type=waitlist`)}>Download CSV</a></p>
+    </div>
+  </div>
+</Admin>

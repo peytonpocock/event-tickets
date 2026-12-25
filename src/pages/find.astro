@@ -1,0 +1,35 @@
+---
+import Base from "../layouts/Base.astro";
+import { getEnv, brand } from "../lib/env";
+import { sendTickets } from "../lib/orders";
+import { EMAIL_RE } from "../lib/util";
+
+const env = getEnv(Astro.locals);
+let sent = false;
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  const email = String(f.get("email") || "").trim().toLowerCase();
+  if (EMAIL_RE.test(email)) {
+    const { results } = await env.DB.prepare(
+      `SELECT o.id FROM orders o JOIN events e ON e.id = o.event_id WHERE o.email = ? AND o.status IN ('paid','comp')
+       AND (o.emailed_at IS NULL OR o.emailed_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-5 minutes'))
+       AND COALESCE(e.ends_at, e.starts_at) > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day') LIMIT 10`,
+    ).bind(email).all<{ id: number }>();
+    for (const r of results) await sendTickets(env, r.id, Astro.request);
+  }
+  sent = true; // same message either way, so this can't be used to check who has tickets
+}
+---
+<Base title="Resend my tickets" brandName={brand(env)} noindex>
+  <main class="narrow">
+    <h1>Resend my tickets</h1>
+    {sent ? (
+      <div class="notice good">If that email has tickets for an upcoming event, they're on their way. Check your spam folder too.</div>
+    ) : (
+      <form method="post" class="card">
+        <div class="field"><label for="email">The email you booked with</label><input id="email" name="email" type="email" required /></div>
+        <button class="btn" type="submit">Send them again</button>
+      </form>
+    )}
+  </main>
+</Base>

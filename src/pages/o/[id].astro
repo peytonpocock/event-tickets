@@ -1,0 +1,103 @@
+---
+import Base from "../../layouts/Base.astro";
+import { getEnv, brand, paymentsMode } from "../../lib/env";
+import { loadEvent } from "../../lib/inventory";
+import { getOrderByPublic, orderItems, orderTickets } from "../../lib/orders";
+import { leaveQueue } from "../../lib/queue";
+import { expireCheckoutSession } from "../../lib/stripe";
+import { qrSvg } from "../../lib/qr";
+import { url, absUrl, money, moneyExact, fmtDate, fmtTime } from "../../lib/util";
+
+const env = getEnv(Astro.locals);
+let order = await getOrderByPublic(env.DB, Astro.params.id!);
+if (!order) return new Response("Order not found", { status: 404 });
+const ev = (await loadEvent(env.DB, { id: order.event_id }))!;
+
+if (Astro.url.searchParams.get("cancelled") && order.status === "pending") {
+  await env.DB.prepare("UPDATE orders SET status = 'cancelled', note = 'Buyer left the payment page' WHERE id = ? AND status = 'pending'").bind(order.id).run();
+  if (order.stripe_session_id && paymentsMode(env) === "stripe") {
+    try { await expireCheckoutSession(env, order.stripe_session_id); } catch {}
+  }
+  order = (await getOrderByPublic(env.DB, order.public_id))!;
+}
+const done = order.status === "paid" || order.status === "comp";
+if (done && ev.queue_enabled) await leaveQueue(env.DB, ev, Astro.cookies);
+const items = await orderItems(env.DB, order.id);
+const tickets = done ? await orderTickets(env.DB, order.id) : [];
+const when = `${fmtDate(ev.starts_at, { weekday: "long" })}, ${fmtTime(ev.starts_at)}${ev.ends_at ? " to " + fmtTime(ev.ends_at) : ""}`;
+const where = [ev.venue, ev.address].filter(Boolean).join(", ");
+---
+<Base title={`Your order · ${ev.name}`} brandName={brand(env)} noindex>
+  <main class="narrow">
+    {done && (
+      <>
+        <h1>You're going to {ev.name}</h1>
+        <p><b>{when}</b><br />{where}</p>
+        <p class="muted">We've emailed your tickets to {order.email}. Show the QR codes at the door, one per person. Screenshots are fine.</p>
+        <div class="stack">
+          {tickets.map((t: any, i: number) => (
+            <div class={`ticket ${t.status === "void" ? "void" : ""}`}>
+              <div class="small">Ticket {i + 1} of {tickets.length}</div>
+              <div style="font-weight:800;font-size:20px">{t.type_name}</div>
+              <div class="small">{ev.name} · {fmtDate(ev.starts_at)}</div>
+              <div class="qr" set:html={qrSvg(absUrl(env, Astro.request, `/t/${t.code}`))} />
+              <div class="code">{t.code}</div>
+              {t.checked_in_at && <div class="small" style="color:#a33">Used at the door</div>}
+            </div>
+          ))}
+        </div>
+      </>
+    )}
+    {order.status === "pending" && (
+      <div class="card" style="text-align:center" id="wait">
+        <h1>Confirming your payment…</h1>
+        <p class="muted">This normally takes a few seconds. You can leave this page, your tickets will be emailed either way.</p>
+      </div>
+    )}
+    {order.status === "cancelled" && (
+      <div class="card">
+        <h1>Order cancelled</h1>
+        <p>No payment was taken and the tickets have been released.</p>
+        <a class="btn" href={url(`/e/${ev.slug}`)}>Back to tickets</a>
+      </div>
+    )}
+    {order.status === "expired" && (
+      <div class="card">
+        <h1>Your hold ran out</h1>
+        <p>The tickets were held for {ev.hold_minutes} minutes and have been released. If you did pay, don't worry: we'll either confirm your tickets or refund you automatically.</p>
+        <a class="btn" href={url(`/e/${ev.slug}`)}>Try again</a>
+      </div>
+    )}
+    {order.status === "refunded" && (
+      <div class="card">
+        <h1>Order refunded</h1>
+        <p>This order was refunded{order.total_pence ? ` (${moneyExact(order.total_pence)})` : ""} and its tickets no longer work.</p>
+      </div>
+    )}
+
+    <details class="box" style="margin-top:18px">
+      <summary>Order details</summary>
+      <table class="data" style="margin-top:10px">
+        {items.map((it: any) => <tr><td>{it.quantity} × {it.type_name}{it.tier_name ? ` (${it.tier_name})` : ""}</td><td class="num">{money(it.unit_price_pence * it.quantity)}</td></tr>)}
+        {order.fee_pence > 0 && <tr><td>Booking fee</td><td class="num">{moneyExact(order.fee_pence)}</td></tr>}
+        <tr><td><b>Total</b></td><td class="num"><b>{moneyExact(order.total_pence)}</b></td></tr>
+      </table>
+      <p class="small muted" style="margin-top:10px">Order {order.public_id} · {order.name} · {order.email}</p>
+    </details>
+  </main>
+  {order.status === "pending" && (
+    <script define:vars={{ api: url(`/api/order/${order.public_id}`) }}>
+      let tries = 0;
+      async function poll() {
+        tries++;
+        try {
+          const r = await fetch(api, { cache: "no-store" });
+          const j = await r.json();
+          if (j.status !== "pending") { location.replace(location.pathname); return; }
+        } catch {}
+        setTimeout(poll, tries < 20 ? 2000 : 8000);
+      }
+      poll();
+    </script>
+  )}
+</Base>

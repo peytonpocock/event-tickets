@@ -1,0 +1,61 @@
+---
+import type { EventRow } from "../lib/inventory";
+import { utcToLocal, penceToPounds } from "../lib/util";
+interface Props { ev?: Partial<EventRow> | null; submit: string }
+const { ev = {}, submit } = Astro.props;
+const e = ev || {};
+---
+<form method="post" class="stack">
+  <div class="card">
+    <h2>The event</h2>
+    <div class="fields">
+      <div class="field"><label for="name">Name</label><input id="name" name="name" required value={e.name ?? ""} /></div>
+      <div class="field"><label for="slug">Web address</label><input id="slug" name="slug" value={e.slug ?? ""} placeholder="made from the name" pattern="[a-z0-9-]*" />
+        <div class="hint">Lowercase letters, numbers and dashes. The page will be /e/your-address</div></div>
+    </div>
+    <div class="field"><label for="subtitle">One-line description</label><input id="subtitle" name="subtitle" value={e.subtitle ?? ""} /></div>
+    <div class="field"><label for="description">Full description</label><textarea id="description" name="description" rows="5">{e.description ?? ""}</textarea><div class="hint">Leave a blank line between paragraphs.</div></div>
+    <div class="fields">
+      <div class="field"><label for="venue">Venue</label><input id="venue" name="venue" value={e.venue ?? ""} /></div>
+      <div class="field"><label for="address">Address</label><input id="address" name="address" value={e.address ?? ""} /></div>
+    </div>
+    <div class="fields">
+      <div class="field"><label for="starts_at">Starts (UK time)</label><input id="starts_at" name="starts_at" type="datetime-local" required value={utcToLocal(e.starts_at)} /></div>
+      <div class="field"><label for="ends_at">Ends (UK time)</label><input id="ends_at" name="ends_at" type="datetime-local" value={utcToLocal(e.ends_at)} /></div>
+    </div>
+    <div class="fields">
+      <div class="field"><label for="doors_note">Extra info line</label><input id="doors_note" name="doors_note" value={e.doors_note ?? ""} placeholder="e.g. Mario Kart from 6pm to 9pm" /></div>
+      <div class="field"><label for="age_note">Age limit</label><input id="age_note" name="age_note" value={e.age_note ?? ""} placeholder="e.g. 18+, bring ID" /></div>
+    </div>
+    <div class="fields">
+      <div class="field"><label for="image_url">Image link</label><input id="image_url" name="image_url" type="url" value={e.image_url ?? ""} placeholder="https://peyton.media/jampacked/poster.jpg" /></div>
+      <div class="field"><label for="info_url">Event website</label><input id="info_url" name="info_url" type="url" value={e.info_url ?? ""} placeholder="https://peyton.media/jampacked" /></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Selling</h2>
+    <div class="fields">
+      <div class="field"><label for="capacity">Total capacity</label><input id="capacity" name="capacity" type="number" min="0" value={e.capacity ?? ""} placeholder="no overall limit" />
+        <div class="hint">Across every ticket type, including guest list.</div></div>
+      <div class="field"><label for="max_per_order">Max tickets per order</label><input id="max_per_order" name="max_per_order" type="number" min="1" max="50" value={e.max_per_order ?? 6} /></div>
+      <div class="field"><label for="booking_fee">Booking fee per ticket (£)</label><input id="booking_fee" name="booking_fee" inputmode="decimal" value={penceToPounds(e.booking_fee_pence ?? 0)} />
+        <div class="hint">Added to the buyer's total, for example to cover Stripe's fee. 0 for none.</div></div>
+    </div>
+    <div class="fields">
+      <div class="field"><label for="on_sale_at">On sale from (UK time)</label><input id="on_sale_at" name="on_sale_at" type="datetime-local" value={utcToLocal(e.on_sale_at)} /><div class="hint">Blank means as soon as it's published.</div></div>
+      <div class="field"><label for="off_sale_at">Sales close (UK time)</label><input id="off_sale_at" name="off_sale_at" type="datetime-local" value={utcToLocal(e.off_sale_at)} /><div class="hint">Blank means when the event ends.</div></div>
+      <div class="field"><label for="hold_minutes">Hold tickets while paying (minutes)</label><input id="hold_minutes" name="hold_minutes" type="number" min="3" max="60" value={e.hold_minutes ?? 12} /></div>
+    </div>
+    <label class="check"><input type="checkbox" name="waitlist_enabled" checked={e.waitlist_enabled ?? 1 ? true : false} /> Offer a waiting list when sold out</label>
+  </div>
+  <div class="card">
+    <h2>Queue for busy on-sales</h2>
+    <p class="muted small">When it's on, only a set number of people can pick tickets at once and everyone else waits in a live queue. People who arrive before the on-sale time get a random place, so refreshing early gives no advantage. When it's quiet nobody notices it.</p>
+    <label class="check" style="margin-bottom:12px"><input type="checkbox" name="queue_enabled" checked={e.queue_enabled ? true : false} /> Use the queue</label>
+    <div class="fields">
+      <div class="field"><label for="queue_concurrency">Shoppers at once</label><input id="queue_concurrency" name="queue_concurrency" type="number" min="1" value={e.queue_concurrency ?? 50} /></div>
+      <div class="field"><label for="queue_window_minutes">Minutes each shopper gets</label><input id="queue_window_minutes" name="queue_window_minutes" type="number" min="2" max="60" value={e.queue_window_minutes ?? 10} /></div>
+    </div>
+  </div>
+  <div><button class="btn" type="submit">{submit}</button></div>
+</form>

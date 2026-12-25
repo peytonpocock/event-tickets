@@ -1,0 +1,46 @@
+---
+import Admin from "../../../layouts/Admin.astro";
+import EventForm from "../../../components/EventForm.astro";
+import { getEnv } from "../../../lib/env";
+import { parseEventForm, validateEvent, EVENT_COLUMNS } from "../../../lib/admin";
+import { url } from "../../../lib/util";
+
+const env = getEnv(Astro.locals);
+let error = "";
+let draft: any = null;
+const copyFrom = Number(Astro.url.searchParams.get("copy") || 0);
+if (Astro.request.method === "POST") {
+  const e = parseEventForm(await Astro.request.formData());
+  draft = e;
+  error = validateEvent(e) || "";
+  if (!error && (await env.DB.prepare("SELECT 1 FROM events WHERE slug = ?").bind(e.slug).first())) error = "Another event already uses that web address.";
+  if (!error) {
+    const cols = EVENT_COLUMNS.join(", ");
+    const qs = EVENT_COLUMNS.map(() => "?").join(", ");
+    const res = await env.DB.prepare(`INSERT INTO events (${cols}) VALUES (${qs}) RETURNING id`).bind(...EVENT_COLUMNS.map((c) => (e as any)[c])).first<{ id: number }>();
+    const id = res!.id;
+    if (copyFrom) {
+      // copy ticket types, tiers and promo codes from the source event
+      const { results: types } = await env.DB.prepare("SELECT * FROM ticket_types WHERE event_id = ? ORDER BY sort, id").bind(copyFrom).all<any>();
+      for (const t of types) {
+        const nt = await env.DB.prepare("INSERT INTO ticket_types (event_id, name, description, capacity, max_per_order, sort, hidden) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
+          .bind(id, t.name, t.description, t.capacity, t.max_per_order, t.sort, t.hidden).first<{ id: number }>();
+        await env.DB.prepare("INSERT INTO price_tiers (ticket_type_id, name, price_pence, quantity, sort) SELECT ?, name, price_pence, quantity, sort FROM price_tiers WHERE ticket_type_id = ?").bind(nt!.id, t.id).run();
+      }
+    } else {
+      const t = await env.DB.prepare("INSERT INTO ticket_types (event_id, name, sort) VALUES (?, 'General admission', 0) RETURNING id").bind(id).first<{ id: number }>();
+      await env.DB.prepare("INSERT INTO price_tiers (ticket_type_id, name, price_pence, quantity, sort) VALUES (?, 'Early bird', 0, NULL, 0)").bind(t!.id).run();
+    }
+    return Astro.redirect(url(`/admin/events/${id}/tickets?ok=${encodeURIComponent("Event created as a draft. Now set up the tickets and prices.")}`), 303);
+  }
+} else if (copyFrom) {
+  draft = await env.DB.prepare("SELECT * FROM events WHERE id = ?").bind(copyFrom).first<any>();
+  if (draft) { draft = { ...draft, name: draft.name + " (copy)", slug: "", status: "draft" }; }
+}
+---
+<Admin title="New event">
+  <h1>{copyFrom ? "Copy event" : "New event"}</h1>
+  {copyFrom ? <p class="muted">Ticket types and prices are copied too. Orders aren't.</p> : null}
+  {error && <div class="notice bad">{error}</div>}
+  <EventForm ev={draft} submit="Create event" />
+</Admin>

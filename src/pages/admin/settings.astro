@@ -1,0 +1,41 @@
+---
+import Admin from "../../layouts/Admin.astro";
+import { getEnv, paymentsMode, brand } from "../../lib/env";
+import { absUrl, fmtDateTime } from "../../lib/util";
+
+const env = getEnv(Astro.locals);
+const mode = paymentsMode(env);
+const webhook = absUrl(env, Astro.request, "/api/stripe/webhook");
+const testKey = (env.STRIPE_SECRET_KEY || "").startsWith("sk_test_") || (env.STRIPE_SECRET_KEY || "").startsWith("rk_test_");
+const { results: emails } = await env.DB.prepare("SELECT * FROM email_log ORDER BY id DESC LIMIT 15").all<any>();
+const items = [
+  { name: "Owner login", ok: !!(env.ADMIN_EMAIL && env.ADMIN_PASSWORD), detail: "ADMIN_EMAIL and ADMIN_PASSWORD" },
+  { name: "Session secret", ok: !!env.SESSION_SECRET, detail: "SESSION_SECRET, any long random string" },
+  { name: "Public address", ok: !!env.PUBLIC_URL, detail: `PUBLIC_URL, e.g. https://peyton.media/tickets${env.PUBLIC_URL ? ` (now ${env.PUBLIC_URL})` : ""}` },
+  { name: "Payments", ok: mode === "stripe", detail: mode === "stripe" ? (testKey ? "Stripe in TEST mode (sk_test_ key)" : "Stripe LIVE") : mode === "demo" ? "Pretend payments (PAYMENTS_MODE=demo)" : "STRIPE_SECRET_KEY not set" },
+  { name: "Stripe webhook", ok: !!env.STRIPE_WEBHOOK_SECRET, detail: "STRIPE_WEBHOOK_SECRET (whsec_...)" },
+  { name: "Ticket emails", ok: !!(env.RESEND_API_KEY && env.EMAIL_FROM), detail: `RESEND_API_KEY and EMAIL_FROM${env.EMAIL_FROM ? ` (from ${env.EMAIL_FROM})` : ""}` },
+];
+---
+<Admin title="Setup">
+  <h1>Setup</h1>
+  <p class="muted">These are set as environment variables in Webflow Cloud (your app, then Environment variables). Mark the keys and passwords as secret. Brand name shown to buyers: <b>{brand(env)}</b> (BRAND_NAME).</p>
+  <div class="card table-wrap">
+    <table class="data">
+      {items.map((i) => <tr><td><b>{i.name}</b></td><td><span class={`pill ${i.ok ? "good" : "warn"}`}>{i.ok ? "ready" : "not set"}</span></td><td class="small">{i.detail}</td></tr>)}
+    </table>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h2>Stripe webhook</h2>
+    <p class="small">In Stripe, go to Developers, Webhooks, Add endpoint. Use this URL:</p>
+    <p><code style="user-select:all">{webhook}</code></p>
+    <p class="small">Events to send: <code>checkout.session.completed</code>, <code>checkout.session.async_payment_succeeded</code>, <code>checkout.session.expired</code>, <code>charge.refunded</code>. Then copy its signing secret into STRIPE_WEBHOOK_SECRET.</p>
+  </div>
+  <div class="card table-wrap" style="margin-top:16px">
+    <h2>Recent emails</h2>
+    <table class="data">
+      {emails.map((e) => <tr><td class="small">{fmtDateTime(e.at)}</td><td class="small">{e.to_email}</td><td class="small">{e.subject}</td><td><span class={`pill ${e.status === "sent" ? "good" : e.status === "failed" ? "bad" : ""}`}>{e.status}</span></td><td class="tiny muted">{e.status !== "sent" ? e.detail : ""}</td></tr>)}
+      {emails.length === 0 && <tr><td class="muted">None yet.</td></tr>}
+    </table>
+  </div>
+</Admin>

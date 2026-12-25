@@ -1,0 +1,178 @@
+---
+import Base from "../../../layouts/Base.astro";
+import { getEnv, brand, paymentsMode } from "../../../lib/env";
+import { getStaff } from "../../../lib/auth";
+import { loadEvent, eventAvailability, eventSaleState } from "../../../lib/inventory";
+import { joinQueue, queueStatus } from "../../../lib/queue";
+import { url, money, fmtDate, fmtTime, fmtDateTime } from "../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const ev = await loadEvent(env.DB, { slug: Astro.params.slug! });
+const staff = ev && ev.status !== "published" ? await getStaff(env, Astro.cookies) : null;
+if (!ev || (ev.status !== "published" && !staff)) return new Response("Event not found", { status: 404 });
+
+const sale = eventSaleState(ev);
+const preview = ev.status !== "published";
+let queueState: Awaited<ReturnType<typeof queueStatus>> | null = null;
+if (ev.queue_enabled && sale === "on_sale" && !preview) {
+  await joinQueue(env.DB, ev, Astro.cookies);
+  queueState = await queueStatus(env.DB, ev, Astro.cookies);
+  if (queueState.state === "waiting") return Astro.redirect(url(`/e/${ev.slug}/queue`));
+}
+const { types } = await eventAvailability(env.DB, ev);
+const visible = types.filter((t) => !t.hidden);
+const anyAvailable = visible.some((t) => t.available > 0);
+const allSoldOut = sale === "on_sale" && visible.length > 0 && visible.every((t) => t.state === "sold_out");
+const error = Astro.url.searchParams.get("error");
+const wl = Astro.url.searchParams.get("waitlist");
+const mode = paymentsMode(env);
+const when = `${fmtDate(ev.starts_at, { weekday: "long" })}, ${fmtTime(ev.starts_at)}${ev.ends_at ? " to " + fmtTime(ev.ends_at) : ""}`;
+const tierLabel = (s: string) => ({ live: "On sale", next: "Next", upcoming: "Coming soon", soldout: "Sold out", ended: "Ended" })[s] || s;
+---
+<Base title={`${ev.name} · Tickets`} description={ev.subtitle || `${ev.name}, ${when}`} image={ev.image_url} brandName={brand(env)} noindex={preview}>
+  <main class="narrow">
+    {preview && <div class="notice warn">Preview. This event is a draft, so only staff can see it.</div>}
+    {ev.image_url && <img src={ev.image_url} alt="" style="width:100%;border-radius:12px;margin-bottom:16px" />}
+    <h1>{ev.name}</h1>
+    {ev.subtitle && <p style="font-size:18px">{ev.subtitle}</p>}
+    <p><b>{when}</b><br />{[ev.venue, ev.address].filter(Boolean).join(", ")}</p>
+    {(ev.doors_note || ev.age_note) && <p class="muted">{[ev.doors_note, ev.age_note].filter(Boolean).join(" · ")}</p>}
+    {ev.description && <div class="stack" style="margin-bottom:18px">{ev.description.split(/\n\s*\n/).map((p) => <p>{p}</p>)}</div>}
+    {ev.info_url && <p><a href={ev.info_url}>More about the event</a></p>}
+
+    {error && <div class="notice bad" role="alert">{error}</div>}
+    {wl === "1" && <div class="notice good">You're on the waiting list. We'll email you if tickets come up.</div>}
+    {queueState?.state === "admitted" && queueState.expiresAt && (
+      <div class="notice good">You're through the queue. Pick your tickets before <b>{fmtTime(queueState.expiresAt)}</b>.</div>
+    )}
+
+    <section class="card" id="tickets">
+      <h2>Tickets</h2>
+      {sale === "not_yet" && (
+        <div>
+          <p>Tickets go on sale <b>{fmtDateTime(ev.on_sale_at)}</b>.</p>
+          {ev.queue_enabled ? (
+            <p><a class="btn" href={url(`/e/${ev.slug}/queue`)}>Join the queue now</a><br /><span class="hint">Everyone who joins before tickets go on sale gets a random place in line, so there's no need to rush.</span></p>
+          ) : null}
+        </div>
+      )}
+      {sale === "ended" && <p>Ticket sales for this event have closed.</p>}
+
+      {(sale === "on_sale" || preview) && (
+        <form method="post" action={url("/api/checkout")} id="buy">
+          <input type="hidden" name="event" value={ev.slug} />
+          {visible.length === 0 && <p class="muted">No tickets have been set up yet.</p>}
+          {visible.map((t) => (
+            <div class="ticket-type" data-price={t.current?.price_pence ?? 0} data-fee={ev.booking_fee_pence}>
+              <div>
+                <div style="font-weight:700;font-size:17px">{t.name}</div>
+                {t.description && <div class="muted small">{t.description}</div>}
+                <div class="price">{t.current ? money(t.current.price_pence) : "Sold out"}
+                  {t.current && <span class="muted small" style="font-weight:400"> {t.current.name}</span>}
+                </div>
+                {t.tiers.length > 1 && (
+                  <div class="tiers">
+                    {t.tiers.map((r) => (
+                      <span class={`pill ${r.state === "live" ? "accent" : ""}`} style={r.state === "soldout" || r.state === "ended" ? "text-decoration:line-through;opacity:.7" : ""}>
+                        {`${r.name} ${money(r.price_pence)} · ${tierLabel(r.state === "live" && t.available <= 0 ? "soldout" : r.state)}`}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {t.available > 0 && t.available <= 20 && <div class="small" style="color:var(--warn)">Only {t.available} left</div>}
+                {t.state === "not_yet" && <div class="small muted">Not on sale yet</div>}
+              </div>
+              <div>
+                {t.available > 0 ? (
+                  <div class="qty">
+                    <button type="button" data-step="-1" aria-label={`One fewer ${t.name}`}>−</button>
+                    <output>0</output>
+                    <button type="button" data-step="1" aria-label={`One more ${t.name}`}>+</button>
+                    <input type="hidden" name={`qty_${t.id}`} value="0" data-max={Math.min(t.available, t.maxPerOrder)} />
+                  </div>
+                ) : <span class="pill bad">{t.state === "not_yet" ? "Soon" : "Sold out"}</span>}
+              </div>
+            </div>
+          ))}
+
+          {anyAvailable && (
+            <div id="details" hidden>
+              <div style="height:14px"></div>
+              <div class="fields">
+                <div class="field"><label for="name">Your name</label><input id="name" name="name" required maxlength="80" autocomplete="name" /></div>
+                <div class="field"><label for="email">Email (tickets go here)</label><input id="email" name="email" type="email" required autocomplete="email" /></div>
+              </div>
+              <div class="fields">
+                <div class="field"><label for="phone">Phone (optional)</label><input id="phone" name="phone" type="tel" autocomplete="tel" /></div>
+                <div class="field"><label for="promo">Promo code (optional)</label><input id="promo" name="promo" autocomplete="off" style="text-transform:uppercase" /></div>
+              </div>
+              <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true" />
+              <div class="spread" style="margin:6px 0 14px">
+                <span class="muted" id="summary"></span>
+                <b id="total" style="font-size:20px"></b>
+              </div>
+              <button class="btn block" type="submit" id="go">Continue</button>
+              <p class="hint" style="text-align:center;margin-top:8px">
+                Your tickets are held for {ev.hold_minutes} minutes while you pay.
+                {mode === "demo" && " Test mode: no real payment is taken."}
+              </p>
+            </div>
+          )}
+        </form>
+      )}
+
+      {allSoldOut && ev.waitlist_enabled ? (
+        <form method="post" action={url("/api/waitlist")} style="margin-top:16px">
+          <h3>Sold out. Join the waiting list?</h3>
+          <p class="muted small">If tickets come back (for example from a refund) we'll email the waiting list.</p>
+          <input type="hidden" name="event" value={ev.slug} />
+          <div class="fields">
+            <div class="field"><label for="wl-name">Name</label><input id="wl-name" name="name" maxlength="80" /></div>
+            <div class="field"><label for="wl-email">Email</label><input id="wl-email" name="email" type="email" required /></div>
+          </div>
+          <button class="btn secondary" type="submit">Join the waiting list</button>
+        </form>
+      ) : null}
+    </section>
+    <p class="hint" style="margin-top:14px">Lost your tickets? <a href={url(`/find?event=${ev.slug}`)}>Resend them to your email</a>.</p>
+  </main>
+  <script>
+    const form = document.getElementById("buy") as HTMLFormElement | null;
+    if (form) {
+      const rows = [...form.querySelectorAll<HTMLElement>(".ticket-type")];
+      const details = document.getElementById("details");
+      const update = () => {
+        let n = 0, total = 0;
+        for (const r of rows) {
+          const input = r.querySelector<HTMLInputElement>("input[type=hidden]");
+          if (!input) continue;
+          const q = Number(input.value);
+          const price = Number(r.dataset.price), fee = Number(r.dataset.fee);
+          n += q; total += q * (price + (price > 0 ? fee : 0));
+          r.querySelector("output")!.textContent = String(q);
+          const [minus, plus] = r.querySelectorAll<HTMLButtonElement>("button");
+          minus.disabled = q <= 0; plus.disabled = q >= Number(input.dataset.max);
+        }
+        if (details) details.hidden = n === 0;
+        const s = document.getElementById("summary"), t = document.getElementById("total");
+        if (s) s.textContent = `${n} ticket${n === 1 ? "" : "s"}`;
+        if (t) t.textContent = total === 0 ? "Free" : "£" + (total / 100).toFixed(2);
+        const go = document.getElementById("go");
+        if (go) go.textContent = total === 0 ? "Get tickets" : "Continue to payment";
+      };
+      form.addEventListener("click", (e) => {
+        const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-step]");
+        if (!b) return;
+        const input = b.parentElement!.querySelector<HTMLInputElement>("input[type=hidden]")!;
+        const v = Math.max(0, Math.min(Number(input.dataset.max), Number(input.value) + Number(b.dataset.step)));
+        input.value = String(v);
+        update();
+      });
+      form.addEventListener("submit", () => {
+        const go = document.getElementById("go") as HTMLButtonElement | null;
+        if (go) { go.disabled = true; go.textContent = "Holding your tickets…"; }
+      });
+      update();
+    }
+  </script>
+</Base>

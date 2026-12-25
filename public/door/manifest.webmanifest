@@ -1,0 +1,10 @@
+{
+  "name": "Door scanner",
+  "short_name": "Door",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14102a",
+  "theme_color": "#14102a",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

@@ -1,0 +1,56 @@
+---
+import Admin from "../../../../layouts/Admin.astro";
+import EventForm from "../../../../components/EventForm.astro";
+import { getEnv } from "../../../../lib/env";
+import { loadEvent } from "../../../../lib/inventory";
+import { parseEventForm, validateEvent, EVENT_COLUMNS } from "../../../../lib/admin";
+import { url, nowIso } from "../../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const id = Number(Astro.params.id);
+let ev = await loadEvent(env.DB, { id });
+if (!ev) return new Response("Not found", { status: 404 });
+let error = "";
+let draft: any = ev;
+if (Astro.request.method === "POST") {
+  const fd = await Astro.request.formData();
+  if (fd.get("action") === "delete") {
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE event_id = ? AND status IN ('paid','comp','refunded')").bind(id).first<{ n: number }>();
+    if (n && n.n > 0) error = "This event has orders, so it can't be deleted. Archive it instead.";
+    else {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE event_id = ?)").bind(id),
+        env.DB.prepare("DELETE FROM tickets WHERE event_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM orders WHERE event_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM price_tiers WHERE ticket_type_id IN (SELECT id FROM ticket_types WHERE event_id = ?)").bind(id),
+        env.DB.prepare("DELETE FROM ticket_types WHERE event_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM promo_codes WHERE event_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM queue_entries WHERE event_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM waitlist WHERE event_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM checkin_log WHERE event_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM events WHERE id = ?").bind(id),
+      ]);
+      return Astro.redirect(url("/admin?ok=Event+deleted"), 303);
+    }
+  } else {
+    const e = parseEventForm(fd);
+    draft = { ...ev, ...e };
+    error = validateEvent(e) || "";
+    if (!error && (await env.DB.prepare("SELECT 1 FROM events WHERE slug = ? AND id <> ?").bind(e.slug, id).first())) error = "Another event already uses that web address.";
+    if (!error) {
+      const sets = EVENT_COLUMNS.map((c) => `${c} = ?`).join(", ");
+      await env.DB.prepare(`UPDATE events SET ${sets}, updated_at = ? WHERE id = ?`).bind(...EVENT_COLUMNS.map((c) => (e as any)[c]), nowIso(), id).run();
+      return Astro.redirect(url(`/admin/events/${id}/edit?ok=Saved`), 303);
+    }
+  }
+}
+---
+<Admin title={`Edit ${ev.name}`} event={ev} tab="edit">
+  {error && <div class="notice bad">{error}</div>}
+  <EventForm ev={draft} submit="Save changes" />
+  <details class="box" style="margin-top:24px">
+    <summary>Delete this event</summary>
+    <p class="muted small" style="margin-top:8px">Only possible while it has no orders. Otherwise archive it from the overview.</p>
+    <form method="post" onsubmit="return confirm('Delete this event for good?')"><button class="btn danger small" name="action" value="delete">Delete event</button></form>
+  </details>
+</Admin>

@@ -1,0 +1,106 @@
+---
+import Admin from "../../../../layouts/Admin.astro";
+import { getEnv } from "../../../../lib/env";
+import { loadEvent, eventAvailability, eventSaleState } from "../../../../lib/inventory";
+import { eventStats, STATUS_PILL } from "../../../../lib/admin";
+import { url, absUrl, money, moneyExact, fmtDate, fmtDateTime, nowIso, TZ } from "../../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const id = Number(Astro.params.id);
+let ev = await loadEvent(env.DB, { id });
+if (!ev) return new Response("Not found", { status: 404 });
+
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  const action = String(f.get("action"));
+  if (action === "publish" || action === "unpublish" || action === "archive") {
+    const status = action === "publish" ? "published" : action === "unpublish" ? "draft" : "archived";
+    await env.DB.prepare("UPDATE events SET status = ?, updated_at = ? WHERE id = ?").bind(status, nowIso(), id).run();
+    return Astro.redirect(url(`/admin/events/${id}?ok=${encodeURIComponent(status === "published" ? "Published. The ticket page is live." : `Event is now ${status}.`)}`), 303);
+  }
+}
+
+const stats = await eventStats(env.DB, id);
+const { types } = await eventAvailability(env.DB, ev);
+const sale = eventSaleState(ev);
+const issued = stats.sold + stats.comps;
+
+// Sales by day (UK dates), last 30 days with sales
+const { results: byDay } = await env.DB.prepare(
+  `SELECT substr(o.paid_at, 1, 10) AS d, SUM(oi.quantity) AS q, SUM(oi.quantity * oi.unit_price_pence) AS p
+   FROM orders o JOIN order_items oi ON oi.order_id = o.id WHERE o.event_id = ? AND o.status = 'paid' GROUP BY d ORDER BY d`,
+).bind(id).all<{ d: string; q: number; p: number }>();
+const maxDay = Math.max(1, ...byDay.map((d) => d.q));
+const { results: byTier } = await env.DB.prepare(
+  `SELECT t.name AS type, COALESCE(p.name, 'Guest list') AS tier, SUM(oi.quantity) AS q, SUM(oi.quantity * oi.unit_price_pence) AS rev
+   FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN ticket_types t ON t.id = oi.ticket_type_id LEFT JOIN price_tiers p ON p.id = oi.tier_id
+   WHERE o.event_id = ? AND o.status IN ('paid','comp') GROUP BY oi.ticket_type_id, oi.tier_id ORDER BY t.sort, p.sort`,
+).bind(id).all<any>();
+const { results: promoUse } = await env.DB.prepare(
+  `SELECT pc.code, COUNT(DISTINCT o.id) AS orders, SUM(o.discount_pence) AS disc FROM orders o JOIN promo_codes pc ON pc.id = o.promo_code_id
+   WHERE o.event_id = ? AND o.status = 'paid' GROUP BY pc.id`,
+).bind(id).all<any>();
+const saleLabel = { on_sale: "On sale now", not_yet: `On sale ${fmtDateTime(ev.on_sale_at)}`, ended: "Sales closed", draft: "Draft, not visible" }[sale];
+const publicUrl = absUrl(env, Astro.request, `/e/${ev.slug}`);
+---
+<Admin title={ev.name} event={ev} tab="overview">
+  <div class="spread" style="margin-bottom:14px">
+    <div class="muted">{fmtDate(ev.starts_at, { weekday: "long" })} · {ev.venue} · <b style="color:var(--text)">{saleLabel}</b></div>
+    <form method="post" class="row">
+      {ev.status !== "published" && <button class="btn" name="action" value="publish">Publish</button>}
+      {ev.status === "published" && <button class="btn secondary small" name="action" value="unpublish">Unpublish</button>}
+      {ev.status !== "archived" && <button class="btn secondary small" name="action" value="archive">Archive</button>}
+      <a class="btn secondary small" href={url(`/admin/events/new?copy=${ev.id}`)}>Copy</a>
+    </form>
+  </div>
+  <div class="stats">
+    <div class="stat"><b>{issued}{ev.capacity ? <span style="font-size:16px;color:var(--muted)"> / {ev.capacity}</span> : ""}</b><span>tickets issued</span></div>
+    <div class="stat"><b>{stats.sold}</b><span>sold</span></div>
+    <div class="stat"><b>{stats.comps}</b><span>guest list</span></div>
+    <div class="stat"><b>{moneyExact(stats.revenue)}</b><span>taken{stats.fees ? `, incl. ${moneyExact(stats.fees)} fees` : ""}</span></div>
+    <div class="stat"><b>{stats.held}</b><span>held at checkout now</span></div>
+    <div class="stat"><b>{stats.checkedIn} / {stats.validTickets}</b><span>checked in</span></div>
+    <div class="stat"><b>{stats.waitlist}</b><span>on waiting list</span></div>
+  </div>
+  <div class="grid-2">
+    <div class="card">
+      <h2>What's selling now</h2>
+      {types.map((t) => (
+        <div style="padding:8px 0;border-bottom:1px solid var(--line)">
+          <div class="spread"><b>{t.name}{t.hidden ? " (hidden)" : ""}</b>
+            <span class={`pill ${t.state === "on_sale" ? "good" : t.state === "sold_out" ? "bad" : ""}`}>{t.state.replace("_", " ")}</span></div>
+          <div class="tiers">
+            {t.tiers.map((r) => <span class={`pill ${r.state === "live" ? "accent" : ""}`}>{r.name} {money(r.price_pence)}: {r.reserved}{r.quantity != null ? `/${r.quantity}` : ""} · {r.state}</span>)}
+          </div>
+        </div>
+      ))}
+      <p style="margin-top:12px"><a href={url(`/admin/events/${id}/tickets`)}>Edit tickets and pricing</a></p>
+    </div>
+    <div class="card">
+      <h2>Sales by day</h2>
+      {byDay.length === 0 ? <p class="muted">No sales yet.</p> : (
+        <div class="chart">{byDay.map((d) => <div style={`height:${Math.round((d.q / maxDay) * 100)}%`} data-label={`${d.d}: ${d.q} tickets, ${moneyExact(d.p)}`}></div>)}</div>
+      )}
+      <table class="data" style="margin-top:12px">
+        <tr><th>Ticket</th><th>Tier</th><th class="num">Issued</th><th class="num">Revenue</th></tr>
+        {byTier.map((r) => <tr><td>{r.type}</td><td>{r.tier}</td><td class="num">{r.q}</td><td class="num">{moneyExact(r.rev)}</td></tr>)}
+      </table>
+      {promoUse.length > 0 && (
+        <table class="data" style="margin-top:12px">
+          <tr><th>Promo code</th><th class="num">Orders</th><th class="num">Discount given</th></tr>
+          {promoUse.map((p) => <tr><td>{p.code}</td><td class="num">{p.orders}</td><td class="num">{moneyExact(p.disc)}</td></tr>)}
+        </table>
+      )}
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h2>Links</h2>
+    <p>Ticket page: <a href={publicUrl} target="_blank">{publicUrl}</a></p>
+    <p class="row">
+      <a class="btn secondary small" href={url(`/admin/events/${id}/guestlist`)}>Printable door list</a>
+      <a class="btn secondary small" href={url(`/admin/events/${id}/export.csv?type=tickets`)}>Download tickets CSV</a>
+      <a class="btn secondary small" href={url(`/admin/events/${id}/export.csv?type=orders`)}>Download orders CSV</a>
+      <a class="btn secondary small" href={url(`/door/scan?event=${id}`)}>Open door scanner</a>
+    </p>
+  </div>
+</Admin>

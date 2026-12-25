@@ -1,0 +1,33 @@
+---
+import "../styles/app.css";
+import { url } from "../lib/util";
+interface Props { title: string; description?: string; image?: string | null; noindex?: boolean; head?: boolean; brandName?: string }
+const { title, description, image, noindex, head = true, brandName = "Tickets" } = Astro.props;
+---
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>{title}</title>
+  {description && <meta name="description" content={description} />}
+  {description && <meta property="og:description" content={description} />}
+  <meta property="og:title" content={title} />
+  {image && <meta property="og:image" content={image} />}
+  {noindex && <meta name="robots" content="noindex" />}
+  <meta name="theme-color" content="#14102a" />
+  <slot name="head" />
+</head>
+<body>
+  {head && (
+    <header class="site-head no-print">
+      <div class="wrap spread">
+        <a class="brand" href={url("/")}>{brandName}</a>
+        <slot name="nav" />
+      </div>
+    </header>
+  )}
+  <slot />
+  <footer class="site-foot no-print"><slot name="foot" /></footer>
+</body>
+</html>

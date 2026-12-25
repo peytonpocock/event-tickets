@@ -1,0 +1,71 @@
+---
+import Admin from "../../layouts/Admin.astro";
+import { getEnv } from "../../lib/env";
+import { hashPassword } from "../../lib/auth";
+import { url, EMAIL_RE, fmtDate } from "../../lib/util";
+
+const env = getEnv(Astro.locals);
+let error = "";
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  const s = (k: string) => String(f.get(k) ?? "").trim();
+  const action = s("action");
+  if (action === "add") {
+    const email = s("email").toLowerCase();
+    if (!EMAIL_RE.test(email) || !s("name")) error = "Add a name and a valid email.";
+    else if (s("password").length < 8) error = "Passwords need at least 8 characters.";
+    else {
+      try {
+        await env.DB.prepare("INSERT INTO staff (email, name, role, password_hash) VALUES (?, ?, ?, ?)")
+          .bind(email, s("name"), s("role") === "admin" ? "admin" : "door", await hashPassword(s("password"))).run();
+      } catch { error = "Someone already has that email."; }
+    }
+  } else if (action === "toggle") {
+    await env.DB.prepare("UPDATE staff SET active = 1 - active WHERE id = ?").bind(Number(s("id"))).run();
+  } else if (action === "password") {
+    if (s("password").length < 8) error = "Passwords need at least 8 characters.";
+    else await env.DB.prepare("UPDATE staff SET password_hash = ? WHERE id = ?").bind(await hashPassword(s("password")), Number(s("id"))).run();
+  } else if (action === "role") {
+    await env.DB.prepare("UPDATE staff SET role = CASE role WHEN 'admin' THEN 'door' ELSE 'admin' END WHERE id = ?").bind(Number(s("id"))).run();
+  }
+  if (!error) return Astro.redirect(url("/admin/staff?ok=Saved"), 303);
+}
+const { results: staff } = await env.DB.prepare("SELECT * FROM staff ORDER BY active DESC, name").all<any>();
+---
+<Admin title="Team">
+  <h1>Team</h1>
+  {error && <div class="notice bad">{error}</div>}
+  <p class="muted">Admins can do everything. Door accounts can only use the door scanner, for any event. The owner login comes from the ADMIN_EMAIL and ADMIN_PASSWORD settings{env.ADMIN_EMAIL ? ` (${env.ADMIN_EMAIL})` : ""}.</p>
+  <div class="grid-2">
+    <form method="post" class="card">
+      <h2>Add someone</h2>
+      <div class="field"><label>Name</label><input name="name" required /></div>
+      <div class="field"><label>Email</label><input name="email" type="email" required /></div>
+      <div class="field"><label>Password (8+ characters)</label><input name="password" type="text" required minlength="8" autocomplete="new-password" /></div>
+      <div class="field"><label>Role</label><select name="role"><option value="door">Door team</option><option value="admin">Admin</option></select></div>
+      <button class="btn" name="action" value="add">Add</button>
+    </form>
+    <div class="card table-wrap">
+      <table class="data">
+        <tr><th>Name</th><th>Role</th><th>Added</th><th></th></tr>
+        {staff.map((p) => (
+          <tr style={p.active ? "" : "opacity:.5"}>
+            <td>{p.name}<div class="tiny muted">{p.email}</div></td>
+            <td><span class={`pill ${p.role === "admin" ? "accent" : ""}`}>{p.role}</span></td>
+            <td class="small">{fmtDate(p.created_at)}</td>
+            <td>
+              <form method="post" class="row" style="gap:4px">
+                <input type="hidden" name="id" value={p.id} />
+                <button class="btn ghost small" name="action" value="role">Make {p.role === "admin" ? "door" : "admin"}</button>
+                <button class="btn ghost small" name="action" value="toggle">{p.active ? "Disable" : "Enable"}</button>
+                <input name="password" placeholder="new password" style="max-width:130px;padding:5px 8px" />
+                <button class="btn ghost small" name="action" value="password">Set</button>
+              </form>
+            </td>
+          </tr>
+        ))}
+        {staff.length === 0 && <tr><td colspan="4" class="muted">Just you so far.</td></tr>}
+      </table>
+    </div>
+  </div>
+</Admin>

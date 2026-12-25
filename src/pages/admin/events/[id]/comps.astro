@@ -1,0 +1,68 @@
+---
+import Admin from "../../../../layouts/Admin.astro";
+import { getEnv } from "../../../../lib/env";
+import { loadEvent, loadTypes } from "../../../../lib/inventory";
+import { createComp } from "../../../../lib/orders";
+import { url, fmtDateTime, EMAIL_RE } from "../../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const id = Number(Astro.params.id);
+const ev = await loadEvent(env.DB, { id });
+if (!ev) return new Response("Not found", { status: 404 });
+const { types } = await loadTypes(env.DB, id);
+let error = "";
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  const s = (k: string) => String(f.get(k) ?? "").trim();
+  const lines = s("bulk") ? s("bulk").split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [`${s("name")},${s("email")},${s("quantity") || "1"}`];
+  let made = 0;
+  for (const line of lines) {
+    const [name, email = "", qty = "1"] = line.split(/\s*,\s*/);
+    if (!name) continue;
+    if (email && !EMAIL_RE.test(email.toLowerCase())) { error = `"${email}" doesn't look like an email.`; break; }
+    const r = await createComp(env, ev, {
+      name: name.slice(0, 80), email: email.toLowerCase(), typeId: Number(s("type_id")), quantity: Number(qty) || 1,
+      note: s("note") || null, overrideCapacity: !!f.get("override"), sendEmail: !!f.get("send_email"),
+    }, Astro.request);
+    if ("error" in r) { error = r.error!; break; }
+    made++;
+  }
+  if (!error) return Astro.redirect(url(`/admin/events/${id}/comps?ok=${encodeURIComponent(`Added ${made} to the guest list.`)}`), 303);
+}
+const { results: comps } = await env.DB.prepare(
+  `SELECT o.*, (SELECT SUM(quantity) FROM order_items WHERE order_id = o.id) AS qty,
+    (SELECT COUNT(*) FROM tickets WHERE order_id = o.id AND checked_in_at IS NOT NULL) AS checked
+   FROM orders o WHERE o.event_id = ? AND o.source = 'comp' ORDER BY o.name COLLATE NOCASE`,
+).bind(id).all<any>();
+---
+<Admin title={`Guest list · ${ev.name}`} event={ev} tab="comps">
+  {error && <div class="notice bad">{error}</div>}
+  <div class="grid-2">
+    <form method="post" class="card">
+      <h2>Add to the guest list</h2>
+      <p class="muted small">Free tickets for artists, crew, friends and so on. They get a QR code like everyone else, and show on the door list.</p>
+      <div class="fields">
+        <div class="field"><label>Name</label><input name="name" /></div>
+        <div class="field"><label>Email (optional)</label><input name="email" type="email" /></div>
+        <div class="field"><label>How many</label><input name="quantity" type="number" min="1" max="100" value="1" /></div>
+      </div>
+      <div class="field"><label>Or paste several, one per line: name, email, how many</label>
+        <textarea name="bulk" rows="4" placeholder={"Trevaylor, trev@example.com, 2\nChasm, , 1"}></textarea></div>
+      <div class="fields">
+        <div class="field"><label>Ticket type</label><select name="type_id">{types.map((t) => <option value={t.id}>{t.name}</option>)}</select></div>
+        <div class="field"><label>Note</label><input name="note" placeholder="e.g. Artist +1" /></div>
+      </div>
+      <label class="check"><input type="checkbox" name="send_email" checked /> Email them their tickets</label>
+      <label class="check" style="margin:6px 0 14px"><input type="checkbox" name="override" /> Allow going over capacity</label>
+      <button class="btn">Add</button>
+    </form>
+    <div class="card table-wrap">
+      <h2>Guest list ({comps.reduce((a, c) => a + (c.status === "comp" ? c.qty : 0), 0)})</h2>
+      <table class="data">
+        <tr><th>Name</th><th class="num">Tickets</th><th>Note</th><th class="num">In</th></tr>
+        {comps.map((c) => <tr style={c.status !== "comp" ? "opacity:.5" : ""}><td><a href={url(`/admin/orders/${c.id}`)}>{c.name}</a><div class="tiny muted">{c.email}</div></td><td class="num">{c.qty}</td><td class="small">{c.note}{c.status !== "comp" ? ` (${c.status})` : ""}</td><td class="num">{c.checked}</td></tr>)}
+        {comps.length === 0 && <tr><td colspan="4" class="muted">Nobody yet.</td></tr>}
+      </table>
+    </div>
+  </div>
+</Admin>

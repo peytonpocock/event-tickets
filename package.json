@@ -1,0 +1,22 @@
+{
+  "name": "event-tickets",
+  "type": "module",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "db:local": "wrangler d1 migrations apply DB --local",
+    "serve:local": "astro build && wrangler pages dev ./dist --d1 DB=0 --compatibility-flags nodejs_compat --compatibility-date 2025-04-15"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "^12.6.0",
+    "astro": "^5.13.0",
+    "jsqr": "^1.4.0",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260116.0",
+    "wrangler": "~4.59.2"
+  }
+}

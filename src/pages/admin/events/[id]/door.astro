@@ -1,0 +1,85 @@
+---
+import Admin from "../../../../layouts/Admin.astro";
+import { getEnv } from "../../../../lib/env";
+import { loadEvent } from "../../../../lib/inventory";
+import { hashPassword } from "../../../../lib/auth";
+import { eventStats } from "../../../../lib/admin";
+import { url, absUrl, fmtDateTime } from "../../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const id = Number(Astro.params.id);
+let ev = await loadEvent(env.DB, { id });
+if (!ev) return new Response("Not found", { status: 404 });
+let error = "";
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  if (f.get("action") === "clear") {
+    await env.DB.prepare("UPDATE events SET door_pin_hash = NULL WHERE id = ?").bind(id).run();
+    return Astro.redirect(url(`/admin/events/${id}/door?ok=PIN+removed`), 303);
+  }
+  const pin = String(f.get("pin") || "").trim();
+  if (!/^\d{6,10}$/.test(pin)) error = "Use 6 to 10 digits.";
+  else {
+    await env.DB.prepare("UPDATE events SET door_pin_hash = ? WHERE id = ?").bind(await hashPassword(pin), id).run();
+    return Astro.redirect(url(`/admin/events/${id}/door?ok=${encodeURIComponent("Door PIN set. Share it with the door team.")}`), 303);
+  }
+}
+const stats = await eventStats(env.DB, id);
+const { results: log } = await env.DB.prepare(
+  `SELECT l.*, o.name FROM checkin_log l LEFT JOIN tickets k ON k.id = l.ticket_id LEFT JOIN orders o ON o.id = k.order_id
+   WHERE l.event_id = ? ORDER BY l.id DESC LIMIT 100`,
+).bind(id).all<any>();
+const { results: byHour } = await env.DB.prepare(
+  `SELECT substr(checked_in_at, 12, 2) AS h, COUNT(*) AS n FROM tickets WHERE event_id = ? AND checked_in_at IS NOT NULL GROUP BY h ORDER BY substr(checked_in_at,1,13)`,
+).bind(id).all<any>();
+const maxH = Math.max(1, ...byHour.map((b) => b.n));
+const doorUrl = absUrl(env, Astro.request, "/door");
+const actionLabel: Record<string, string> = { in: "Checked in", undo: "Undone", duplicate: "Already used", invalid: "Not recognised", void: "Voided ticket", unvoid: "Restored" };
+---
+<Admin title={`Door · ${ev.name}`} event={ev} tab="door">
+  {error && <div class="notice bad">{error}</div>}
+  <div class="stats">
+    <div class="stat"><b>{stats.checkedIn}</b><span>checked in</span></div>
+    <div class="stat"><b>{stats.validTickets - stats.checkedIn}</b><span>still to arrive</span></div>
+    <div class="stat"><b>{stats.validTickets ? Math.round((stats.checkedIn / stats.validTickets) * 100) : 0}%</b><span>arrived</span></div>
+  </div>
+  <div class="grid-2">
+    <div class="card">
+      <h2>Door team access</h2>
+      <p class="small">The door team opens <a href={doorUrl}>{doorUrl}</a> on their phones. They can log in with a team account (add them under <a href={url("/admin/staff")}>Team</a>, role "door") or with this event's PIN.</p>
+      <p class="small">{ev.door_pin_hash ? "A PIN is set." : "No PIN set yet."}</p>
+      <form method="post" class="row">
+        <input name="pin" inputmode="numeric" pattern="[0-9]{6,10}" placeholder="New 6 to 10 digit PIN" style="max-width:220px" />
+        <button class="btn small">Set PIN</button>
+        {ev.door_pin_hash && <button class="btn ghost small" name="action" value="clear">Remove PIN</button>}
+      </form>
+      <h3 style="margin-top:18px">Before doors open</h3>
+      <ol class="small">
+        <li>Each door phone opens the scanner while on good wifi, so it downloads the full ticket list.</li>
+        <li>Print the <a href={url(`/admin/events/${id}/guestlist`)}>door list</a> as a last-resort backup.</li>
+        <li>If signal drops, keep scanning. Phones remember every scan and sync when they're back online.</li>
+      </ol>
+      <a class="btn" href={url(`/door/scan?event=${id}`)}>Open scanner</a>
+    </div>
+    <div class="card">
+      <h2>Arrivals by hour</h2>
+      {byHour.length === 0 ? <p class="muted">Nobody checked in yet.</p> : <div class="chart">{byHour.map((b) => <div style={`height:${Math.round((b.n / maxH) * 100)}%`} data-label={`${b.h}:00 UTC: ${b.n}`}></div>)}</div>}
+    </div>
+  </div>
+  <div class="card table-wrap" style="margin-top:16px">
+    <h2>Scan log</h2>
+    <table class="data">
+      <tr><th>When</th><th>What</th><th>Ticket</th><th>Who</th><th>Scanned by</th></tr>
+      {log.map((l) => (
+        <tr>
+          <td class="small">{fmtDateTime(l.at)}{l.offline ? <span class="pill warn" style="margin-left:6px">offline</span> : null}</td>
+          <td><span class={`pill ${l.action === "in" ? "good" : l.action === "duplicate" || l.action === "invalid" || l.action === "void" ? "bad" : ""}`}>{actionLabel[l.action] || l.action}</span></td>
+          <td style="font-family:monospace" class="small">{l.code}</td>
+          <td>{l.name}</td>
+          <td class="small">{l.staff}{l.device ? ` · ${l.device}` : ""}</td>
+        </tr>
+      ))}
+      {log.length === 0 && <tr><td colspan="5" class="muted">No scans yet.</td></tr>}
+    </table>
+  </div>
+</Admin>

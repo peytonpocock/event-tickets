@@ -1,0 +1,37 @@
+---
+import Base from "../../layouts/Base.astro";
+import { getEnv, brand } from "../../lib/env";
+import { login, setStaffSession, getStaff } from "../../lib/auth";
+import { url } from "../../lib/util";
+
+const env = getEnv(Astro.locals);
+const nextRaw = Astro.url.searchParams.get("next") || "";
+const next = nextRaw.startsWith("/") && !nextRaw.startsWith("//") ? nextRaw : url("/admin");
+let error = "";
+const setupMissing = !env.ADMIN_EMAIL || !env.ADMIN_PASSWORD;
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  await new Promise((r) => setTimeout(r, 400)); // slow down guessing
+  const who = await login(env, String(f.get("email") || ""), String(f.get("password") || ""));
+  if (who) {
+    await setStaffSession(env, Astro.cookies, who);
+    return Astro.redirect(who.role === "admin" ? next : url("/door"), 303);
+  }
+  error = "That email and password don't match.";
+} else if (await getStaff(env, Astro.cookies)) {
+  return Astro.redirect(next);
+}
+---
+<Base title="Log in" brandName={brand(env)} noindex>
+  <main class="narrow" style="max-width:420px">
+    <h1>Team log in</h1>
+    {setupMissing && <div class="notice warn">Set ADMIN_EMAIL and ADMIN_PASSWORD in the app's environment variables to create the owner login.</div>}
+    {error && <div class="notice bad">{error}</div>}
+    <form method="post" class="card">
+      <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="username" /></div>
+      <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" required autocomplete="current-password" /></div>
+      <button class="btn block" type="submit">Log in</button>
+    </form>
+    <p class="hint" style="margin-top:14px">Door team with an event PIN? <a href={url("/door")}>Use the door login</a>.</p>
+  </main>
+</Base>

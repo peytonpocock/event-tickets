@@ -1,0 +1,94 @@
+---
+import Base from "../../layouts/Base.astro";
+import { getEnv, brand } from "../../lib/env";
+import { doorAccess } from "../../lib/auth";
+import { loadEvent } from "../../lib/inventory";
+import { url, fmtDate, BASE } from "../../lib/util";
+
+const env = getEnv(Astro.locals);
+const eventId = Number(Astro.url.searchParams.get("event"));
+const ev = eventId ? await loadEvent(env.DB, { id: eventId }) : null;
+if (!ev) return Astro.redirect(url("/door"));
+const who = await doorAccess(env, Astro.cookies, ev.id);
+if (!who) return Astro.redirect(url("/door"));
+---
+<Base title={`Door · ${ev.name}`} head={false} noindex>
+  <link rel="manifest" href={url("/door/manifest.webmanifest")} slot="head" />
+  <meta name="apple-mobile-web-app-capable" content="yes" slot="head" />
+  <div id="door" data-event={ev.id} data-name={ev.name} data-staff={who.name} data-base={BASE} data-is-staff={who.staff ? "1" : "0"}>
+    <header class="door-top">
+      <div>
+        <b>{ev.name}</b>
+        <div class="tiny muted">{fmtDate(ev.starts_at)} · {who.name}</div>
+      </div>
+      <div class="door-count"><b id="count-in">0</b><span>/ <span id="count-total">0</span> in</span></div>
+    </header>
+    <div class="door-status" id="net"><span id="net-dot"></span><span id="net-text">Loading tickets…</span><span id="pending" class="pill warn" hidden></span></div>
+
+    <nav class="door-tabs">
+      <button data-tab="scan" class="on">Scan</button>
+      <button data-tab="search">Search</button>
+      <button data-tab="log">Recent</button>
+    </nav>
+
+    <section data-panel="scan">
+      <div class="cam">
+        <video id="video" playsinline muted></video>
+        <div class="cam-frame"></div>
+        <button id="cam-start" class="btn">Start camera</button>
+      </div>
+      <div id="result" class="result idle"><div class="result-title">Ready</div><div class="result-sub">Point the camera at a ticket QR code</div></div>
+      <form id="manual" class="row" style="margin-top:10px">
+        <input id="manual-code" placeholder="Or type a ticket code" autocomplete="off" autocapitalize="characters" style="flex:1" />
+        <button class="btn secondary">Check</button>
+      </form>
+    </section>
+
+    <section data-panel="search" hidden>
+      <input id="search" placeholder="Name, email or code" autocomplete="off" />
+      <div id="search-results" class="stack" style="margin-top:10px"></div>
+    </section>
+
+    <section data-panel="log" hidden>
+      <div id="conflicts"></div>
+      <div id="log" class="stack"></div>
+    </section>
+
+    <footer class="door-foot">
+      <button id="refresh" class="btn ghost small">Re-download list</button>
+      <a class="btn ghost small" href={url("/door")}>Switch event</a>
+    </footer>
+  </div>
+  <style is:global>
+    body { background: #0d0a1e; }
+    #door { max-width: 560px; margin: 0 auto; padding: 10px 12px 30px; }
+    .door-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; }
+    .door-count { text-align: right; }
+    .door-count b { font-size: 30px; font-variant-numeric: tabular-nums; }
+    .door-count span { color: var(--muted); font-size: 14px; margin-left: 4px; }
+    .door-status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+    #net-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); }
+    .door-status.online #net-dot { background: var(--good); }
+    .door-status.offline #net-dot { background: var(--bad); }
+    .door-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
+    .door-tabs button { font: inherit; font-weight: 700; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+    .door-tabs button.on { background: var(--accent); color: #1b1203; border-color: var(--accent); }
+    .cam { position: relative; aspect-ratio: 1; background: #000; border-radius: 14px; overflow: hidden; display: grid; place-items: center; }
+    .cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .cam-frame { position: absolute; inset: 18%; border: 3px solid rgba(255,255,255,.7); border-radius: 16px; pointer-events: none; }
+    #cam-start { position: relative; z-index: 2; }
+    .result { margin-top: 10px; border-radius: 14px; padding: 16px; text-align: center; transition: background .15s; min-height: 108px; }
+    .result-title { font-size: 28px; font-weight: 900; line-height: 1.1; }
+    .result-sub { font-size: 16px; margin-top: 6px; }
+    .result.idle { background: var(--panel); }
+    .result.ok { background: #1d8f52; color: #fff; }
+    .result.bad { background: #c22f35; color: #fff; }
+    .result.warn { background: #d49a12; color: #1b1203; }
+    .result .btn { margin-top: 10px; }
+    .hit { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .door-foot { display: flex; justify-content: space-between; margin-top: 18px; }
+  </style>
+  <script>
+    import "../../scripts/door.ts";
+  </script>
+</Base>

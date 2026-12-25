@@ -1,0 +1,38 @@
+---
+import Base from "../../../layouts/Base.astro";
+import { getEnv, brand, paymentsMode } from "../../../lib/env";
+import { loadEvent } from "../../../lib/inventory";
+import { getOrderByPublic, orderItems, markPaid } from "../../../lib/orders";
+import { url, moneyExact, fmtTime } from "../../../lib/util";
+
+// Pretend payment page, only when PAYMENTS_MODE=demo. Lets you test the whole flow without Stripe.
+const env = getEnv(Astro.locals);
+if (paymentsMode(env) !== "demo") return new Response("Not found", { status: 404 });
+const order = await getOrderByPublic(env.DB, Astro.params.id!);
+if (!order) return new Response("Not found", { status: 404 });
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  if (f.get("action") === "pay") {
+    await markPaid(env, order, `demo_${order.public_id}`, Astro.request);
+    return Astro.redirect(url(`/o/${order.public_id}?paid=1`), 303);
+  }
+  return Astro.redirect(url(`/o/${order.public_id}?cancelled=1`), 303);
+}
+const ev = (await loadEvent(env.DB, { id: order.event_id }))!;
+const items = await orderItems(env.DB, order.id);
+---
+<Base title="Test payment" brandName={brand(env)} noindex>
+  <main class="narrow">
+    <div class="notice warn">Test mode. This stands in for Stripe's payment page. No money moves.</div>
+    <div class="card">
+      <h1>Pay {moneyExact(order.total_pence)}</h1>
+      <p class="muted">{ev.name} · held until {fmtTime(order.hold_expires_at)}</p>
+      <ul>{items.map((it: any) => <li>{it.quantity} × {it.type_name} ({it.tier_name}) at {moneyExact(it.unit_price_pence)}</li>)}</ul>
+      {order.fee_pence > 0 && <p class="small">Includes {moneyExact(order.fee_pence)} booking fee.</p>}
+      <form method="post" class="row">
+        <button class="btn" name="action" value="pay">Pay (test)</button>
+        <button class="btn secondary" name="action" value="cancel">Cancel</button>
+      </form>
+    </div>
+  </main>
+</Base>

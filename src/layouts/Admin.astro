@@ -1,0 +1,49 @@
+---
+import Base from "./Base.astro";
+import { url } from "../lib/util";
+import { getEnv, brand } from "../lib/env";
+import type { EventRow } from "../lib/inventory";
+interface Props { title: string; event?: EventRow | null; tab?: string; }
+const { title, event, tab } = Astro.props;
+const env = getEnv(Astro.locals);
+const staff = (Astro.locals as any).staff;
+const path = Astro.url.pathname;
+const ok = Astro.url.searchParams.get("ok");
+const err = Astro.url.searchParams.get("err");
+const tabs = event ? [
+  ["overview", "Overview", ""], ["edit", "Details", "/edit"], ["tickets", "Tickets and pricing", "/tickets"],
+  ["orders", "Orders", "/orders"], ["comps", "Guest list", "/comps"], ["promos", "Promo codes", "/promos"],
+  ["door", "Door", "/door"], ["waitlist", "Waiting list", "/waitlist"],
+] : [];
+---
+<Base title={`${title} · Admin`} brandName={`${brand(env)} admin`} noindex>
+  <nav class="top-nav" slot="nav">
+    <a href={url("/admin")} class={path.endsWith("/admin") ? "on" : ""}>Events</a>
+    <a href={url("/admin/staff")} class={path.includes("/admin/staff") ? "on" : ""}>Team</a>
+    <a href={url("/admin/settings")} class={path.includes("/admin/settings") ? "on" : ""}>Setup</a>
+    <a href={url("/door")}>Door</a>
+    <a href={url("/admin/logout")}>Log out{staff ? ` (${staff.name})` : ""}</a>
+  </nav>
+  <main class="wrap">
+    {event && (
+      <div class="spread" style="margin-bottom:6px">
+        <div>
+          <div class="small muted"><a href={url("/admin")}>Events</a> /</div>
+          <h1 style="margin:0">{event.name}</h1>
+        </div>
+        <div class="row">
+          <span class={`pill ${event.status === "published" ? "good" : "warn"}`}>{event.status}</span>
+          <a class="btn secondary small" href={url(`/e/${event.slug}`)} target="_blank">View page</a>
+        </div>
+      </div>
+    )}
+    {event && (
+      <nav class="admin-nav">
+        {tabs.map(([key, label, sub]) => <a href={url(`/admin/events/${event.id}${sub}`)} class={tab === key ? "on" : ""}>{label}</a>)}
+      </nav>
+    )}
+    {ok && <div class="notice good">{ok}</div>}
+    {err && <div class="notice bad">{err}</div>}
+    <slot />
+  </main>
+</Base>

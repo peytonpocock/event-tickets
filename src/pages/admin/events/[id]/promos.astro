@@ -1,0 +1,72 @@
+---
+import Admin from "../../../../layouts/Admin.astro";
+import { getEnv } from "../../../../lib/env";
+import { loadEvent } from "../../../../lib/inventory";
+import { promoUses } from "../../../../lib/orders";
+import { url, intOrNull, poundsToPence, localToUtc, fmtDateTime, moneyExact } from "../../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const id = Number(Astro.params.id);
+const ev = await loadEvent(env.DB, { id });
+if (!ev) return new Response("Not found", { status: 404 });
+let error = "";
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  const s = (k: string) => String(f.get(k) ?? "").trim();
+  const action = s("action");
+  if (action === "add") {
+    const code = s("code").toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    const pct = intOrNull(s("percent_off"));
+    const amt = s("amount_off") ? poundsToPence(s("amount_off")) : null;
+    if (!code) error = "Give the code a name.";
+    else if (!pct && !amt) error = "Set a percentage or an amount off.";
+    else if (pct != null && (pct < 1 || pct > 100)) error = "Percentage must be 1 to 100.";
+    else {
+      try {
+        await env.DB.prepare("INSERT INTO promo_codes (event_id, code, percent_off, amount_off_pence, max_uses, starts_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .bind(id, code, pct, amt, intOrNull(s("max_uses")), localToUtc(s("starts_at")), localToUtc(s("ends_at"))).run();
+      } catch { error = "That code already exists for this event."; }
+    }
+  } else if (action === "toggle") {
+    await env.DB.prepare("UPDATE promo_codes SET active = 1 - active WHERE id = ? AND event_id = ?").bind(Number(s("promo_id")), id).run();
+  }
+  if (!error) return Astro.redirect(url(`/admin/events/${id}/promos?ok=Saved`), 303);
+}
+const { results: promos } = await env.DB.prepare("SELECT * FROM promo_codes WHERE event_id = ? ORDER BY id DESC").bind(id).all<any>();
+const uses = await Promise.all(promos.map((p) => promoUses(env.DB, p.id)));
+---
+<Admin title={`Promo codes · ${ev.name}`} event={ev} tab="promos">
+  {error && <div class="notice bad">{error}</div>}
+  <div class="grid-2">
+    <form method="post" class="card">
+      <h2>New code</h2>
+      <div class="fields">
+        <div class="field"><label>Code</label><input name="code" required style="text-transform:uppercase" placeholder="CREW20" /></div>
+        <div class="field"><label>% off</label><input name="percent_off" type="number" min="1" max="100" /></div>
+        <div class="field"><label>or £ off per ticket</label><input name="amount_off" inputmode="decimal" /></div>
+      </div>
+      <div class="fields">
+        <div class="field"><label>Max tickets</label><input name="max_uses" type="number" min="1" placeholder="no limit" /></div>
+        <div class="field"><label>Valid from</label><input name="starts_at" type="datetime-local" /></div>
+        <div class="field"><label>Valid until</label><input name="ends_at" type="datetime-local" /></div>
+      </div>
+      <button class="btn" name="action" value="add">Create code</button>
+    </form>
+    <div class="card table-wrap">
+      <h2>Codes</h2>
+      <table class="data">
+        <tr><th>Code</th><th>Discount</th><th class="num">Used</th><th>Window</th><th></th></tr>
+        {promos.map((p, i) => (
+          <tr style={p.active ? "" : "opacity:.5"}>
+            <td><b>{p.code}</b></td>
+            <td>{p.percent_off ? `${p.percent_off}%` : ""}{p.amount_off_pence ? `${moneyExact(p.amount_off_pence)} per ticket` : ""}</td>
+            <td class="num">{uses[i]}{p.max_uses ? ` / ${p.max_uses}` : ""}</td>
+            <td class="small">{p.starts_at ? fmtDateTime(p.starts_at) : "now"} to {p.ends_at ? fmtDateTime(p.ends_at) : "the end"}</td>
+            <td><form method="post"><input type="hidden" name="promo_id" value={p.id} /><button class="btn ghost small" name="action" value="toggle">{p.active ? "Turn off" : "Turn on"}</button></form></td>
+          </tr>
+        ))}
+        {promos.length === 0 && <tr><td colspan="5" class="muted">No codes yet.</td></tr>}
+      </table>
+    </div>
+  </div>
+</Admin>

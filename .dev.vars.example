@@ -1,0 +1,18 @@
+# Copy to .dev.vars for local testing. On Webflow Cloud, set these as environment variables
+# (mark keys and passwords as secret).
+ADMIN_EMAIL=you@example.com
+ADMIN_PASSWORD=choose-a-long-password
+SESSION_SECRET=any-long-random-string
+PUBLIC_URL=https://peyton.media/tickets
+BRAND_NAME=peyton.media tickets
+
+# Payments: leave PAYMENTS_MODE=demo to test with a pretend payment page.
+# Remove it and add Stripe keys to take real (or Stripe test mode) payments.
+PAYMENTS_MODE=demo
+# STRIPE_SECRET_KEY=sk_test_...
+# STRIPE_WEBHOOK_SECRET=whsec_...
+
+# Ticket emails via Resend (resend.com)
+# RESEND_API_KEY=re_...
+# EMAIL_FROM=Tickets <tickets@peyton.media>
+# EMAIL_REPLY_TO=you@example.com
