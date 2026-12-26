@@ -1,7 +1,7 @@
 -- Jam Packed, Sat 6 Feb 2027 at Anella, Penzance. One Standard ticket at £3.
 -- Run once after the first deploy (or create the same thing in the admin):
 --   npx wrangler d1 execute DB --remote --file seeds/jam-packed.sql
--- It's created as a draft with no capacity limit. Set the capacity and publish it in the admin.
+-- It's created as a draft with 100 tickets. Publish it in the admin when you're ready.
 INSERT INTO events (org_id, slug, name, subtitle, description, venue, address, starts_at, ends_at, doors_note, age_note,
   image_url, info_url, capacity, status, currency, max_per_order, booking_fee_pence)
 SELECT 1, 'jam-packed', 'Jam Packed', 'A night of Garage + D&B',
@@ -11,7 +11,7 @@ Chappers 10pm to 12am
 Ironside 12am to 2am',
   'Anella', 'Bread St, Penzance', '2027-02-06T18:00:00Z', '2027-02-07T02:00:00Z',
   'Mario Kart from 6pm to 9pm', '18+',
-  'https://peyton.media/jampacked/poster.jpg', 'https://peyton.media/jampacked', NULL, 'draft', 'gbp', 6, 0
+  'https://peyton.media/jampacked/poster.jpg', 'https://peyton.media/jampacked', 100, 'draft', 'gbp', 6, 0
 WHERE NOT EXISTS (SELECT 1 FROM events WHERE slug = 'jam-packed');
 
 INSERT INTO ticket_types (event_id, name, sort)

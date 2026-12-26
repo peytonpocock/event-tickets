@@ -97,8 +97,8 @@ setup as the Jam Packed site. Designed to be mounted at `peyton.media/tickets`.
    its secret in `STRIPE_CONNECT_WEBHOOK_SECRET`. Each company then clicks Connect Stripe.
 7. **A company's own domain**: point it at the app (for example a Webflow or Cloudflare custom
    domain) and enter it as their ticket site address on the Branding page.
-8. **Jam Packed**: `seeds/jam-packed.sql` creates it as a draft with one Standard ticket at £3.
-   Set the capacity in the admin, then publish.
+8. **Jam Packed**: `seeds/jam-packed.sql` creates it as a draft with one Standard ticket at £3,
+   100 tickets. Publish it in the admin when you're ready.
 9. Linking from an event site: point the "Get tickets" button at
    `https://peyton.media/tickets/e/<address>`.
 
