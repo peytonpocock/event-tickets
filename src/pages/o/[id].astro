@@ -26,7 +26,10 @@ if (Astro.url.searchParams.get("cancelled") && order.status === "pending") {
 const done = order.status === "paid" || order.status === "comp";
 if (done && ev.queue_enabled) await leaveQueue(env.DB, ev, Astro.cookies);
 const items = await orderItems(env.DB, order.id);
-const tickets = done ? await orderTickets(env.DB, order.id) : [];
+const allTickets = done ? await orderTickets(env.DB, order.id) : [];
+// Tickets passed on to someone else belong to them now, so they aren't shown to the buyer.
+const tickets = allTickets.filter((t: any) => !t.transferred_at);
+const passed = allTickets.filter((t: any) => t.transferred_at);
 const where = [ev.venue, ev.address].filter(Boolean).join(", ");
 const pageUrl = absUrl(env, Astro.request, `/e/${ev.slug}`);
 const firstName = (order.name || "").split(" ")[0];
@@ -45,6 +48,7 @@ const firstName = (order.name || "").split(" ")[0];
             <TicketStub ev={ev} t={t} qrText={absUrl(env, Astro.request, `/t/${t.code}`)} index={i + 1} count={tickets.length} holder={t.holder_name} />
           ))}
         </div>
+        {passed.length > 0 && <div class="note" style="margin-top:8px"><Icon name="users" /><span>{passed.length === 1 ? "1 ticket has" : `${passed.length} tickets have`} been passed on to {[...new Set(passed.map((t: any) => t.holder_name))].join(", ")}.</span></div>}
         {tickets.length > 1 && <div class="dots" aria-hidden="true">{tickets.map((_: any, i: number) => <i class={i === 0 ? "on" : ""}></i>)}</div>}
         <div class="stack no-print" style="--gap:10px;margin-top:28px">
           <button class="info" type="button" data-ics data-start={ev.starts_at} data-end={ev.ends_at ?? ""} data-title={ev.name} data-where={where} data-url={pageUrl} data-uid={`ev${ev.id}`}>

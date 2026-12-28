@@ -1,0 +1,141 @@
+---
+import Admin from "../../../../../layouts/Admin.astro";
+import { getEnv } from "../../../../../lib/env";
+import { loadEvent } from "../../../../../lib/inventory";
+import { getTicket, logTicket, transferTicket, reissueCode, sendSingleTicket } from "../../../../../lib/ticketAdmin";
+import { url, fmtDateTime, nowIso, EMAIL_RE } from "../../../../../lib/util";
+
+const env = getEnv(Astro.locals);
+const staff = (Astro.locals as any).staff;
+const who = staff?.name || staff?.email || "admin";
+const id = Number(Astro.params.id), tid = Number(Astro.params.tid);
+const ev = await loadEvent(env.DB, { id });
+let t = await getTicket(env.DB, tid);
+if (!ev || !t || t.event_id !== id) return new Response("Not found", { status: 404 });
+const here = url(`/admin/events/${id}/ticket/${tid}`);
+const back = (msg: string, bad = false) => Astro.redirect(`${here}?${bad ? "err" : "ok"}=${encodeURIComponent(msg)}`, 303);
+const mailMsg = (r: string, to: string) => (r === "sent" ? ` Emailed to ${to}.` : r === "skipped" ? " Email isn't set up, so nothing was sent." : " The email failed, check Platform setup.");
+
+if (Astro.request.method === "POST") {
+  const f = await Astro.request.formData();
+  const s = (k: string) => String(f.get(k) ?? "").trim();
+  const action = s("action");
+  const now = nowIso();
+  if (action === "transfer") {
+    const name = s("name").slice(0, 80), email = s("email").toLowerCase();
+    if (!name) return back("The new holder needs a name.", true);
+    if (email && !EMAIL_RE.test(email)) return back("That email doesn't look right.", true);
+    const old = t.code;
+    const code = await transferTicket(env.DB, tid, { name, email: email || null }, !!f.get("new_code"));
+    await logTicket(env.DB, { id: tid, event_id: id, code: code || old }, "transfer", who, `from ${t.holder_name || t.buyer_name} to ${name}${code ? `, old code ${old} cancelled` : ""}`);
+    let msg = `Transferred to ${name}.${code ? " The old QR code no longer works." : ""}`;
+    if (f.get("send") && email) msg += mailMsg(await sendSingleTicket(env, tid, Astro.request), email);
+    return back(msg);
+  }
+  if (action === "rename") {
+    const name = s("name").slice(0, 80);
+    await env.DB.prepare("UPDATE tickets SET holder_name = ?, updated_at = ? WHERE id = ?").bind(name || null, now, tid).run();
+    await logTicket(env.DB, t, "edit", who, `name set to ${name || "(buyer)"}`);
+    return back("Name updated.");
+  }
+  if (action === "type") {
+    const typeId = Number(s("type_id"));
+    const ok = await env.DB.prepare("SELECT name FROM ticket_types WHERE id = ? AND event_id = ?").bind(typeId, id).first<{ name: string }>();
+    if (!ok) return back("Pick a ticket type from this event.", true);
+    await env.DB.prepare("UPDATE tickets SET ticket_type_id = ?, updated_at = ? WHERE id = ?").bind(typeId, now, tid).run();
+    await logTicket(env.DB, t, "edit", who, `type changed to ${ok.name}`);
+    return back(`Changed to ${ok.name}.`);
+  }
+  if (action === "reissue") {
+    const code = await reissueCode(env.DB, tid);
+    await logTicket(env.DB, { ...t, code }, "edit", who, `new code, old ${t.code} cancelled`);
+    return back(`New code ${code}. The old QR no longer works.`);
+  }
+  if (action === "send") {
+    const to = t.holder_email || t.buyer_email;
+    return back(`Done.${mailMsg(await sendSingleTicket(env, tid, Astro.request), to)}`);
+  }
+  if (["checkin", "undo", "void", "unvoid"].includes(action)) {
+    if (action === "checkin") await env.DB.prepare("UPDATE tickets SET checked_in_at = ?, checked_in_by = ?, check_in_device = 'admin', updated_at = ? WHERE id = ?").bind(now, who, now, tid).run();
+    if (action === "undo") await env.DB.prepare("UPDATE tickets SET checked_in_at = NULL, checked_in_by = NULL, updated_at = ? WHERE id = ?").bind(now, tid).run();
+    if (action === "void") await env.DB.prepare("UPDATE tickets SET status = 'void', updated_at = ? WHERE id = ?").bind(now, tid).run();
+    if (action === "unvoid") await env.DB.prepare("UPDATE tickets SET status = 'valid', updated_at = ? WHERE id = ?").bind(now, tid).run();
+    await logTicket(env.DB, t, action === "checkin" ? "in" : action, who);
+    return back({ checkin: "Checked in.", undo: "Check-in undone.", void: "Ticket voided, it won't scan.", unvoid: "Ticket restored." }[action]!);
+  }
+}
+const types = (await env.DB.prepare("SELECT id, name FROM ticket_types WHERE event_id = ? ORDER BY sort, id").bind(id).all<any>()).results;
+const log = (await env.DB.prepare("SELECT * FROM checkin_log WHERE ticket_id = ? ORDER BY id DESC LIMIT 30").bind(tid).all<any>()).results;
+const holder = t.holder_name || t.buyer_name;
+const label: Record<string, string> = { in: "Checked in", undo: "Check-in undone", void: "Voided", unvoid: "Restored", transfer: "Transferred", edit: "Edited", duplicate: "Scanned again (already in)", invalid: "Scan refused" };
+---
+<Admin title={`Ticket ${t.code}`} event={ev} tab="attendees">
+  <div class="small muted"><a href={url(`/admin/events/${id}/attendees`)}>Attendees</a> /</div>
+  <div class="spread">
+    <h1 style="margin:0">{holder}</h1>
+    {t.status === "void" ? <span class="pill bad">void</span> : t.checked_in_at ? <span class="pill good">checked in</span> : <span class="pill">not in yet</span>}
+  </div>
+  <p class="muted">{t.type_name} · code <span style="font-family:monospace">{t.code}</span> · <a href={url(`/t/${t.code}`)} target="_blank">view ticket ↗</a></p>
+  <div class="grid-2" style="align-items:start">
+    <div class="stack">
+      <div class="card">
+        <h2>Details</h2>
+        <dl class="kv">
+          <dt>Holder</dt><dd>{holder}{t.holder_email ? <div class="small">{t.holder_email}</div> : null}</dd>
+          <dt>Bought by</dt><dd>{t.buyer_name}<div class="small">{t.buyer_email}</div></dd>
+          <dt>Order</dt><dd><a href={url(`/admin/orders/${t.oid}`)}>{t.public_id}</a> · {t.order_status}{t.source === "comp" ? " (guest list)" : ""}</dd>
+          <dt>Ticket</dt><dd>{t.type_name}{t.tier_name ? ` · ${t.tier_name}` : ""}{t.admits > 1 ? ` · admits ${t.admits}` : ""}</dd>
+          {t.checked_in_at ? <><dt>Checked in</dt><dd>{fmtDateTime(t.checked_in_at)}{t.checked_in_by ? ` by ${t.checked_in_by}` : ""}</dd></> : null}
+          {t.transferred_at ? <><dt>Transferred</dt><dd>{fmtDateTime(t.transferred_at)}</dd></> : null}
+        </dl>
+        <form method="post" class="row" style="margin-top:14px;gap:6px">
+          {t.status === "valid" && !t.checked_in_at && <button class="btn small secondary" name="action" value="checkin">Check in</button>}
+          {t.status === "valid" && t.checked_in_at && <button class="btn small secondary" name="action" value="undo">Undo check-in</button>}
+          {t.status === "valid" && <button class="btn small secondary" name="action" value="send">Email ticket to {t.holder_email ? "holder" : "buyer"}</button>}
+          {t.status === "valid" && <button class="btn small secondary" name="action" value="reissue" onclick="return confirm('Make a new QR code? The current one will stop working.')">New QR code</button>}
+          {t.status === "valid"
+            ? <button class="btn small danger" name="action" value="void" onclick="return confirm('Void this ticket? It will stop scanning at the door.')">Void ticket</button>
+            : <button class="btn small secondary" name="action" value="unvoid">Restore ticket</button>}
+        </form>
+      </div>
+      <div class="card">
+        <h2>History</h2>
+        <dl class="kv">
+          {log.map((l) => <><dt>{fmtDateTime(l.at)}</dt><dd>{label[l.action] || l.action}<div class="tiny muted">{(l.device || "").replace(/^admin: /, "")}{l.staff ? ` · ${l.staff}` : ""}</div></dd></>)}
+          <dt>{fmtDateTime(t.created_at)}</dt><dd>Issued</dd>
+        </dl>
+      </div>
+    </div>
+    <div class="stack">
+      {t.status === "valid" && (
+        <form method="post" class="card">
+          <h2>Transfer to someone else</h2>
+          <p class="hint" style="margin-top:0">For when the buyer passes their ticket on. The money stays on the original order.</p>
+          <div class="field"><label>New holder's name</label><input name="name" required maxlength="80" /></div>
+          <div class="field"><label>Their email</label><input name="email" type="email" placeholder="Optional, to send them the ticket" /></div>
+          <label class="check"><input type="checkbox" name="new_code" value="1" checked /> Give it a new QR code, so the original one stops working</label>
+          <label class="check" style="margin-top:6px"><input type="checkbox" name="send" value="1" checked /> Email the ticket to the new holder</label>
+          <button class="btn" name="action" value="transfer" style="margin-top:12px">Transfer ticket</button>
+        </form>
+      )}
+      <form method="post" class="card">
+        <h2>Name on ticket</h2>
+        <div class="field"><input name="name" value={t.holder_name ?? ""} placeholder={t.buyer_name} maxlength="80" /><div class="hint">Leave blank to use the buyer's name. Shown on the ticket and at the door.</div></div>
+        <button class="btn small secondary" name="action" value="rename">Save name</button>
+      </form>
+      {types.length > 1 && (
+        <form method="post" class="card">
+          <h2>Ticket type</h2>
+          <div class="field"><select name="type_id">{types.map((y) => <option value={y.id} selected={y.id === t.ticket_type_id}>{y.name}</option>)}</select>
+            <div class="hint">For upgrades or swaps. This doesn't charge or refund anything.</div></div>
+          <button class="btn small secondary" name="action" value="type">Change type</button>
+        </form>
+      )}
+    </div>
+  </div>
+  <style>
+    .kv { display: grid; grid-template-columns: 140px 1fr; margin: 0; }
+    .kv dt, .kv dd { margin: 0; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+    .kv dt { color: var(--muted); }
+  </style>
+</Admin>

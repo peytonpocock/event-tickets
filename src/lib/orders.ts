@@ -262,7 +262,7 @@ export async function sendTickets(env: Env, orderId: number, request: Request | 
   if (!order || !order.email) return "skipped";
   const ev = (await loadEvent(db, { id: order.event_id }))!;
   const org = await getOrg(db, ev.org_id);
-  const tickets = (await orderTickets(db, order.id)).filter((t: any) => t.status === "valid");
+  const tickets = (await orderTickets(db, order.id)).filter((t: any) => t.status === "valid" && !t.transferred_at);
   if (!tickets.length) return "skipped";
   const link = (p: string) => orgUrl(org, absUrl(env, request, "/"), p);
   const orderUrl = link(`/o/${order.public_id}`);

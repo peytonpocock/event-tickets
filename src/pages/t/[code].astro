@@ -20,7 +20,7 @@ const org = await getOrg(env.DB, ev.org_id);
 <Buyer title={`Ticket · ${ev.name}`} org={org} noindex>
   <div class="col">
     <div class="spread no-print" style="margin-bottom:18px">
-      <a class="icon-btn" href={url(`/o/${t.public_id}`)} aria-label="Whole order"><Icon name="back" /></a>
+      <a class="icon-btn" href={t.transferred_at ? url(`/e/${ev.slug}`) : url(`/o/${t.public_id}`)} aria-label={t.transferred_at ? "Event page" : "Whole order"}><Icon name="back" /></a>
       <span class="eyebrow">Your ticket</span>
       <span class="icon-btn" style="visibility:hidden"></span>
     </div>

@@ -1,0 +1,81 @@
+---
+import Admin from "../../../../layouts/Admin.astro";
+import { getEnv } from "../../../../lib/env";
+import { loadEvent } from "../../../../lib/inventory";
+import { url, fmtDateTime } from "../../../../lib/util";
+
+// Every ticket for the event, one row each: who holds it, who bought it, and where it's at.
+const env = getEnv(Astro.locals);
+const id = Number(Astro.params.id);
+const ev = await loadEvent(env.DB, { id });
+if (!ev) return new Response("Not found", { status: 404 });
+const q = (Astro.url.searchParams.get("q") || "").trim();
+const status = Astro.url.searchParams.get("status") || "valid";
+const type = Number(Astro.url.searchParams.get("type") || 0);
+const page = Math.max(0, Number(Astro.url.searchParams.get("page") || 0));
+const where: string[] = ["k.event_id = ?"];
+const binds: unknown[] = [id];
+if (status === "valid") where.push("k.status = 'valid'");
+if (status === "in") where.push("k.status = 'valid' AND k.checked_in_at IS NOT NULL");
+if (status === "out") where.push("k.status = 'valid' AND k.checked_in_at IS NULL");
+if (status === "void") where.push("k.status = 'void'");
+if (status === "transferred") where.push("k.transferred_at IS NOT NULL");
+if (type) { where.push("k.ticket_type_id = ?"); binds.push(type); }
+if (q) {
+  where.push("(k.holder_name LIKE ? OR k.holder_email LIKE ? OR o.name LIKE ? OR o.email LIKE ? OR k.code = ? OR o.public_id = ?)");
+  binds.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, q.toUpperCase(), q.toUpperCase());
+}
+const { results: rows } = await env.DB.prepare(
+  `SELECT k.*, t.name AS type_name, o.name AS buyer_name, o.email AS buyer_email, o.public_id, o.id AS oid, o.source, o.status AS order_status
+   FROM tickets k JOIN orders o ON o.id = k.order_id JOIN ticket_types t ON t.id = k.ticket_type_id
+   WHERE ${where.join(" AND ")} ORDER BY COALESCE(k.holder_name, o.name) COLLATE NOCASE, k.id LIMIT 201 OFFSET ?`,
+).bind(...binds, page * 200).all<any>();
+const more = rows.length > 200;
+const counts = await env.DB.prepare(
+  `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status='valid' THEN 1 END),0) AS valid,
+     COALESCE(SUM(CASE WHEN status='valid' AND checked_in_at IS NOT NULL THEN 1 END),0) AS inn,
+     COALESCE(SUM(CASE WHEN status='void' THEN 1 END),0) AS void FROM tickets WHERE event_id = ?`,
+).bind(id).first<any>();
+const types = (await env.DB.prepare("SELECT id, name FROM ticket_types WHERE event_id = ? ORDER BY sort, id").bind(id).all<any>()).results;
+const statuses = [["valid", "Valid tickets"], ["out", "Not in yet"], ["in", "Checked in"], ["transferred", "Transferred"], ["void", "Void"], ["all", "Everything"]];
+const qs = (p: number) => `?q=${encodeURIComponent(q)}&status=${status}&type=${type}&page=${p}`;
+---
+<Admin title={`Attendees · ${ev.name}`} event={ev} tab="attendees">
+  <div class="stats">
+    <div class="stat"><b>{counts.valid}</b><span>Valid tickets</span></div>
+    <div class="stat"><b>{counts.inn}</b><span>Checked in</span></div>
+    <div class="stat"><b>{counts.valid - counts.inn}</b><span>Still to arrive</span></div>
+    <div class="stat"><b>{counts.void}</b><span>Void</span></div>
+  </div>
+  <form class="row" style="margin-bottom:14px">
+    <input name="q" value={q} placeholder="Search name, email, ticket or order code" style="max-width:340px" />
+    <select name="status" style="max-width:200px">{statuses.map(([v, l]) => <option value={v} selected={v === status}>{l}</option>)}</select>
+    {types.length > 1 && <select name="type" style="max-width:200px"><option value="0">All ticket types</option>{types.map((t) => <option value={t.id} selected={t.id === type}>{t.name}</option>)}</select>}
+    <button class="btn secondary">Filter</button>
+    <a class="btn ghost" href={url(`/admin/events/${id}/export.csv?type=tickets`)}>Download CSV</a>
+  </form>
+  <div class="card table-wrap">
+    <table class="data">
+      <tr><th>Ticket holder</th><th>Email</th><th>Type</th><th>Code</th><th>Order</th><th>Status</th><th></th></tr>
+      {rows.slice(0, 200).map((r) => (
+        <tr>
+          <td><b>{r.holder_name || r.buyer_name}</b>{r.holder_name && r.holder_name !== r.buyer_name && <div class="tiny muted">Bought by {r.buyer_name}</div>}</td>
+          <td class="small">{r.holder_email || r.buyer_email}</td>
+          <td>{r.type_name}{r.source === "comp" && <div class="tiny muted">Guest list</div>}</td>
+          <td style="font-family:monospace" class="small">{r.code}</td>
+          <td class="small"><a href={url(`/admin/orders/${r.oid}`)}>{r.public_id}</a></td>
+          <td>
+            {r.status === "void" ? <span class="pill bad">void</span> : r.checked_in_at ? <span class="pill good">in {fmtDateTime(r.checked_in_at)}</span> : <span class="pill">not in yet</span>}
+            {r.transferred_at && <div class="tiny muted">transferred</div>}
+          </td>
+          <td><a class="btn small secondary" href={url(`/admin/events/${id}/ticket/${r.id}`)}>Manage</a></td>
+        </tr>
+      ))}
+      {rows.length === 0 && <tr><td colspan="7" class="muted">No tickets match.</td></tr>}
+    </table>
+  </div>
+  <div class="row" style="margin-top:12px">
+    {page > 0 && <a class="btn secondary small" href={url(`/admin/events/${id}/attendees${qs(page - 1)}`)}>Previous</a>}
+    {more && <a class="btn secondary small" href={url(`/admin/events/${id}/attendees${qs(page + 1)}`)}>Next</a>}
+  </div>
+</Admin>

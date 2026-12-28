@@ -35,7 +35,7 @@ const platformNav = platformAdmin ? [nav("companies", "Companies", "/admin/compa
 const isOn = (k: string) => sec === k || (!sec && ((k === "dashboard" && /\/admin\/?$/.test(path)) || path.includes(`/admin/${k === "team" ? "staff" : k === "brand" ? "company" : k === "setup" ? "settings" : k}`)));
 const tabs = event ? [
   ["overview", "Overview", ""], ["edit", "Details", "/edit"], ["tickets", "Tickets & pricing", "/tickets"],
-  ["orders", "Orders", "/orders"], ["comps", "Guest list", "/comps"], ["promos", "Promo codes", "/promos"],
+  ["orders", "Orders", "/orders"], ["attendees", "Attendees", "/attendees"], ["comps", "Guest list", "/comps"], ["promos", "Promo codes", "/promos"],
   ["door", "Check-in", "/door"], ["waitlist", "Waiting list", "/waitlist"],
 ] : [];
 ---

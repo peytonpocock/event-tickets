@@ -4,6 +4,7 @@ import { getEnv, paymentsMode } from "../../../lib/env";
 import { loadEvent } from "../../../lib/inventory";
 import { getOrder, orderItems, orderTickets, sendTickets, cancelOrRefund } from "../../../lib/orders";
 import { STATUS_PILL } from "../../../lib/admin";
+import { deleteOrders } from "../../../lib/ticketAdmin";
 import { url, money, moneyExact, fmtDateTime, nowIso, EMAIL_RE } from "../../../lib/util";
 
 const env = getEnv(Astro.locals);
@@ -26,6 +27,11 @@ if (Astro.request.method === "POST") {
     await env.DB.prepare("UPDATE orders SET name = ?, email = ?, phone = ?, note = ? WHERE id = ?")
       .bind(name, email, String(f.get("phone") || "").trim() || null, String(f.get("note") || "").trim() || null, id).run();
     return back("Saved.");
+  }
+  if (action === "delete") {
+    const evId = order.event_id;
+    await deleteOrders(env.DB, evId, [id]);
+    return Astro.redirect(url(`/admin/events/${evId}/orders?ok=${encodeURIComponent(`Order ${order.public_id} deleted.`)}`), 303);
   }
   if (action === "refund" || action === "cancel") {
     const r = await cancelOrRefund(env, order, action);
@@ -54,6 +60,7 @@ const emails = (await env.DB.prepare("SELECT * FROM email_log WHERE order_id = ?
 const promo = order.promo_code_id ? await env.DB.prepare("SELECT code FROM promo_codes WHERE id = ?").bind(order.promo_code_id).first<{ code: string }>() : null;
 let answers: Record<string, string> = {};
 try { answers = order.answers ? JSON.parse(order.answers) : {}; } catch {}
+const isRealMoney = order.status === "paid" && !!order.stripe_payment_intent && !order.stripe_payment_intent.startsWith("demo_") && order.total_pence > 0;
 const canRefund = order.status === "paid" && order.total_pence > 0 && !!order.stripe_payment_intent;
 ---
 <Admin title={`Order ${order.public_id}`} section="orders">
@@ -67,7 +74,7 @@ const canRefund = order.status === "paid" && order.total_pence > 0 && !!order.st
         <tr><th>Code</th><th>Type</th><th>Status</th><th></th></tr>
         {tickets.map((t: any) => (
           <tr>
-            <td><a href={url(`/t/${t.code}`)} target="_blank" style="font-family:monospace">{t.code}</a></td>
+            <td><a href={url(`/admin/events/${ev.id}/ticket/${t.id}`)} style="font-family:monospace">{t.code}</a></td>
             <td>{t.type_name}<div class="tiny muted">{t.tier_name || "Guest list"}{t.holder_name ? ` · ${t.holder_name}` : ""}</div></td>
             <td>{t.status === "void" ? <span class="pill bad">void</span> : t.checked_in_at ? <span class="pill good">in {fmtDateTime(t.checked_in_at)}</span> : <span class="pill">not in yet</span>}
               {t.checked_in_by && <div class="tiny muted">by {t.checked_in_by}</div>}</td>
@@ -77,6 +84,7 @@ const canRefund = order.status === "paid" && order.total_pence > 0 && !!order.st
                 {t.status === "valid" && !t.checked_in_at && <button class="btn small secondary" name="action" value="checkin">Check in</button>}
                 {t.status === "valid" && t.checked_in_at && <button class="btn small secondary" name="action" value="undo">Undo check-in</button>}
                 {t.status === "valid" ? <button class="btn small ghost" name="action" value="void">Void</button> : <button class="btn small ghost" name="action" value="unvoid">Restore</button>}
+                <a class="btn small ghost" href={url(`/admin/events/${ev.id}/ticket/${t.id}`)}>Transfer or edit</a>
               </form>
             </td>
           </tr>
@@ -117,6 +125,10 @@ const canRefund = order.status === "paid" && order.total_pence > 0 && !!order.st
           {(order.status === "paid" || order.status === "comp") && <button class="btn secondary small" name="action" value="cancel" onclick="return confirm('Void the tickets without refunding?')">Cancel without refund</button>}
         </form>
         {canRefund && paymentsMode(env) !== "stripe" && <p class="hint">Stripe isn't connected here, so refunds will only be recorded.</p>}
+        <form method="post" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+          <button class="btn danger small" name="action" value="delete" onclick={`return confirm(${JSON.stringify(isRealMoney ? "This order was paid through Stripe. Deleting it does NOT refund the money (refund first if needed). Delete it and its tickets for good?" : "Delete this order and its tickets for good? Use this for test orders.")})`}>Delete order</button>
+          <p class="hint">Removes it completely, including from sales numbers. For test orders and mistakes. {isRealMoney ? "This doesn't refund anything." : ""}</p>
+        </form>
         {emails.length > 0 && (
           <>
             <h3 style="margin-top:14px">Emails</h3>
