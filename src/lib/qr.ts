@@ -92,8 +92,9 @@ export function qrSvgStyled(text: string, opts: { dark?: string; light?: string;
   let dots = "";
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
     if (!m[r][c] || inEye(r, c)) continue;
-    const x = c + q + 0.5, y = r + q + 0.5;
-    dots += `M${x - 0.46} ${y}a.46 .46 0 1 0 .92 0a.46 .46 0 1 0 -.92 0`;
+    // Soft-cornered full-size modules: rounded enough to look designed, square enough that every scanner reads them.
+    const x = c + q, y = r + q;
+    dots += `M${x + 0.3} ${y}h.4a.3 .3 0 0 1 .3 .3v.4a.3 .3 0 0 1 -.3 .3h-.4a.3 .3 0 0 1 -.3 -.3v-.4a.3 .3 0 0 1 .3 -.3z`;
   }
   const dark = opts.dark ?? "#0b0b0f", eye = opts.eye ?? dark;
   const eyes = [[0, 0], [0, n - 7], [n - 7, 0]].map(([r, c]) => {

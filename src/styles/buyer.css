@@ -502,15 +502,32 @@ html[data-theme="dark"] .ev-hero-title .h1, html[data-theme="dark"] .ev-hero-tit
 .stub-event { font: 800 clamp(26px, 6vw, 32px)/.98 var(--font-display); letter-spacing: -.035em; text-wrap: balance; font-synthesis-weight: none; }
 .stub-sub { font-size: 13px; color: var(--muted); margin-top: 8px; }
 .stub-code { font: 700 13px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .18em; color: var(--muted); margin-top: 6px; }
-.qr-card { position: relative; margin: 20px auto 4px; width: min(260px, 82%); padding: 14px; border-radius: 26px; background: #fff; box-shadow: 0 20px 50px -20px rgba(0,0,0,.5); }
-.qr-card svg { display: block; width: 100%; height: auto; }
-.qr-card::after { /* scan line */
-  content: ""; position: absolute; left: 10%; right: 10%; height: 2px; top: 12%;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent); box-shadow: 0 0 14px var(--accent);
-  animation: scan 3.2s var(--ease-in-out) infinite; opacity: .75; border-radius: 2px;
+@property --ring { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.qr-card {
+  position: relative; isolation: isolate; margin: 22px auto 6px; width: min(260px, 82%); padding: 14px; border-radius: 26px; background: #fff;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 40px -6px var(--accent-glow), 0 20px 50px -20px rgba(0,0,0,.5);
+  animation: qrGlow 4.5s ease-in-out infinite;
 }
-@keyframes scan { 0%, 100% { top: 10%; } 50% { top: 88%; } }
-.stub.is-used .qr-card::after, .stub.is-void .qr-card::after { display: none; }
+.qr-card svg { display: block; width: 100%; height: auto; border-radius: 12px; }
+/* slowly turning brand-colour ring around the card (the code itself stays still) */
+.qr-card::before {
+  content: ""; position: absolute; inset: -3px; border-radius: 29px; padding: 3px; pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  background: conic-gradient(from var(--ring), var(--accent), color-mix(in srgb, var(--accent) 15%, transparent) 30%, color-mix(in srgb, var(--accent) 60%, #fff) 50%, color-mix(in srgb, var(--accent) 15%, transparent) 70%, var(--accent));
+  animation: ringTurn 7s linear infinite;
+}
+/* soft halo of the brand colour behind it */
+.qr-card::after {
+  content: ""; position: absolute; inset: -18%; z-index: -2; border-radius: 50%;
+  background: radial-gradient(closest-side, var(--accent-glow), transparent 75%); filter: blur(10px); opacity: .7;
+  animation: qrHalo 4.5s ease-in-out infinite;
+}
+@keyframes ringTurn { to { --ring: 360deg; } }
+@keyframes qrGlow { 50% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 60px -4px var(--accent-glow), 0 20px 50px -20px rgba(0,0,0,.5); } }
+@keyframes qrHalo { 50% { opacity: 1; transform: scale(1.06); } }
+.stub.is-used .qr-card, .stub.is-void .qr-card { animation: none; box-shadow: 0 20px 50px -20px rgba(0,0,0,.5); }
+.stub.is-used .qr-card::before, .stub.is-void .qr-card::before, .stub.is-used .qr-card::after, .stub.is-void .qr-card::after { display: none; }
 .stub-rows { display: grid; gap: 12px; }
 .stub-row { display: flex; gap: 12px; align-items: center; }
 .stub-row .orb { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line); flex: none; }
@@ -619,7 +636,7 @@ html[data-theme="dark"] .ev-hero-title .h1, html[data-theme="dark"] .ev-hero-tit
   body::before, body::after, .nav, .foot, .buybar, .no-print { display: none !important; }
   html[data-theme] { --bg: #fff; --text: #000; --surface-solid: #fff; --line-strong: #bbb; --muted: #555; }
   .stub { filter: none; transform: none !important; break-inside: avoid; }
-  .qr-card::after { display: none; }
+  .qr-card::after, .qr-card::before { display: none; }
   .deck { display: block; overflow: visible; }
   .deck > * + * { margin-top: 24px; }
 }
