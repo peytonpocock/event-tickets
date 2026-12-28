@@ -34,7 +34,9 @@ setup as the Jam Packed site. Designed to be mounted at `peyton.media/tickets`.
 - Platform admin page (`/admin/companies`): add companies with their first admin login, set a
   platform fee (percentage and/or per ticket), notes on their plan, white label (hide the
   "Ticketing by" credit), suspend or restore, and see sales and fees earned across everyone
-- Branding per company (`/admin/company`): name shown to buyers, logo, colours, font, footer,
+- Branding per company (`/admin/company`): dark or light mode, one brand colour, a headline font and a body font
+  (any Google Font name, loaded automatically), with a live preview. The buyer design system derives everything
+  else from those. Plus name shown to buyers, logo, footer,
   support email, terms, privacy and refund policy, currency, their own ticket site address and
   their own email sender. Applied to event pages, checkout, order pages, tickets and emails
 - Payouts per company with Stripe Connect (`/admin/payments`): a "Connect Stripe" button takes

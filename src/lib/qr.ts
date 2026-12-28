@@ -78,3 +78,28 @@ export async function qrPng(text: string, scale = 8, margin = 4): Promise<Uint8A
   for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
 }
+
+/**
+ * Designer QR for screens: round dots and soft-cornered finder eyes. Keeps the quiet zone and
+ * full-size modules so phone cameras and the door scanner read it as easily as a square one.
+ */
+export function qrSvgStyled(text: string, opts: { dark?: string; light?: string; eye?: string } = {}) {
+  const m = qrMatrix(text);
+  const n = m.length;
+  const q = 3; // quiet zone in modules (the white card around it adds more)
+  const size = n + q * 2;
+  const inEye = (r: number, c: number) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+  let dots = "";
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    if (!m[r][c] || inEye(r, c)) continue;
+    const x = c + q + 0.5, y = r + q + 0.5;
+    dots += `M${x - 0.46} ${y}a.46 .46 0 1 0 .92 0a.46 .46 0 1 0 -.92 0`;
+  }
+  const dark = opts.dark ?? "#0b0b0f", eye = opts.eye ?? dark;
+  const eyes = [[0, 0], [0, n - 7], [n - 7, 0]].map(([r, c]) => {
+    const x = c + q, y = r + q;
+    return `<rect x="${x + 0.5}" y="${y + 0.5}" width="6" height="6" rx="2" fill="none" stroke="${eye}" stroke-width="1"/>` +
+      `<rect x="${x + 2}" y="${y + 2}" width="3" height="3" rx="1" fill="${eye}"/>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Ticket QR code"><rect width="${size}" height="${size}" fill="${opts.light ?? "#fff"}"/><path d="${dots}" fill="${dark}"/>${eyes}</svg>`;
+}

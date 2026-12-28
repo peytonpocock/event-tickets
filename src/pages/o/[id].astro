@@ -1,12 +1,13 @@
 ---
 import { getOrg } from "../../lib/org";
-import Base from "../../layouts/Base.astro";
-import { getEnv, brand, paymentsMode } from "../../lib/env";
+import Buyer from "../../layouts/Buyer.astro";
+import Icon from "../../components/Icon.astro";
+import TicketStub from "../../components/TicketStub.astro";
+import { getEnv, paymentsMode } from "../../lib/env";
 import { loadEvent } from "../../lib/inventory";
 import { getOrderByPublic, orderItems, orderTickets } from "../../lib/orders";
 import { leaveQueue } from "../../lib/queue";
 import { expireCheckoutSession } from "../../lib/stripe";
-import { qrSvg } from "../../lib/qr";
 import { url, absUrl, money, moneyExact, fmtDate, fmtTime } from "../../lib/util";
 
 const env = getEnv(Astro.locals);
@@ -26,68 +27,88 @@ const done = order.status === "paid" || order.status === "comp";
 if (done && ev.queue_enabled) await leaveQueue(env.DB, ev, Astro.cookies);
 const items = await orderItems(env.DB, order.id);
 const tickets = done ? await orderTickets(env.DB, order.id) : [];
-const when = `${fmtDate(ev.starts_at, { weekday: "long" })}, ${fmtTime(ev.starts_at)}${ev.ends_at ? " to " + fmtTime(ev.ends_at) : ""}`;
 const where = [ev.venue, ev.address].filter(Boolean).join(", ");
+const pageUrl = absUrl(env, Astro.request, `/e/${ev.slug}`);
+const firstName = (order.name || "").split(" ")[0];
 ---
-<Base title={`Your order · ${ev.name}`} org={org} noindex>
-  <main class="narrow">
+<Buyer title={`Your order · ${ev.name}`} org={org} noindex>
+  <div class="col">
     {done && (
       <>
-        <h1>You're going to {ev.name}</h1>
-        <p><b>{when}</b><br />{where}</p>
-        <p class="muted">We've emailed your tickets to {order.email}. Show the QR codes at the door. Screenshots are fine.</p>
-        <div class="stack">
+        <section class="state-hero" data-order={order.public_id} id="celebrate">
+          <div class="badge-check"><Icon name="check" size={40} /></div>
+          <h1 class="h1" data-split>{firstName ? `You're in, ${firstName}` : "You're in"}</h1>
+          <p class="muted" style="margin:0 auto;max-width:40ch">See you at <b style="color:var(--text)">{ev.name}</b>. Your tickets are below and on their way to {order.email}. Screenshots work at the door too.</p>
+        </section>
+        <div class={`deck ${tickets.length === 1 ? "single" : ""}`}>
           {tickets.map((t: any, i: number) => (
-            <div class={`ticket ${t.status === "void" ? "void" : ""}`}>
-              <div class="small">Ticket {i + 1} of {tickets.length}</div>
-              <div style="font-weight:800;font-size:20px">{t.type_name}{t.admits > 1 ? ` · admits ${t.admits}` : ""}</div>
-              {t.holder_name && <div style="font-size:16px">{t.holder_name}</div>}
-              <div class="small">{ev.name} · {fmtDate(ev.starts_at)}</div>
-              <div class="qr" set:html={qrSvg(absUrl(env, Astro.request, `/t/${t.code}`))} />
-              <div class="code">{t.code}</div>
-              {t.checked_in_at && <div class="small" style="color:#a33">Used at the door</div>}
-            </div>
+            <TicketStub ev={ev} t={t} qrText={absUrl(env, Astro.request, `/t/${t.code}`)} index={i + 1} count={tickets.length} holder={t.holder_name} />
           ))}
+        </div>
+        {tickets.length > 1 && <div class="dots" aria-hidden="true">{tickets.map((_: any, i: number) => <i class={i === 0 ? "on" : ""}></i>)}</div>}
+        <div class="stack no-print" style="--gap:10px;margin-top:28px">
+          <button class="info" type="button" data-ics data-start={ev.starts_at} data-end={ev.ends_at ?? ""} data-title={ev.name} data-where={where} data-url={pageUrl} data-uid={`ev${ev.id}`}>
+            <span class="orb"><Icon name="calendar" /></span>
+            <span class="grow"><b>Add to calendar</b><span>{fmtDate(ev.starts_at, { weekday: "long", year: undefined })}, {fmtTime(ev.starts_at)}</span></span>
+            <Icon name="chevron" class="chev" />
+          </button>
+          <button class="info" type="button" data-share={pageUrl} data-title={ev.name}>
+            <span class="orb"><Icon name="users" /></span>
+            <span class="grow"><b>Bring your friends</b><span>Share the event link</span></span>
+            <Icon name="chevron" class="chev" />
+          </button>
         </div>
       </>
     )}
     {order.status === "pending" && (
-      <div class="card" style="text-align:center" id="wait">
-        <h1>Confirming your payment…</h1>
-        <p class="muted">This normally takes a few seconds. You can leave this page, your tickets will be emailed either way.</p>
-      </div>
+      <section class="state-hero" style="padding-top:8vh">
+        <div class="loader-orb"></div>
+        <h1 class="h2">Confirming your payment</h1>
+        <p class="muted" style="margin-top:12px">This normally takes a few seconds. You can leave this page, your tickets will be emailed either way.</p>
+      </section>
     )}
     {order.status === "cancelled" && (
-      <div class="card">
-        <h1>Order cancelled</h1>
-        <p>No payment was taken and the tickets have been released.</p>
-        <a class="btn" href={url(`/e/${ev.slug}`)}>Back to tickets</a>
-      </div>
+      <section class="state-hero glass panel-lg">
+        <h1 class="h2">Order cancelled</h1>
+        <p class="muted" style="margin:14px 0 22px">No payment was taken and the tickets have been released.</p>
+        <a class="btn" href={url(`/e/${ev.slug}`)}><span class="btn-label">Back to tickets</span><span class="btn-orb"><Icon name="arrow" size={18} /></span></a>
+      </section>
     )}
     {order.status === "expired" && (
-      <div class="card">
-        <h1>Your hold ran out</h1>
-        <p>The tickets were held for {ev.hold_minutes} minutes and have been released. If you did pay, don't worry: we'll either confirm your tickets or refund you automatically.</p>
-        <a class="btn" href={url(`/e/${ev.slug}`)}>Try again</a>
-      </div>
+      <section class="state-hero glass panel-lg">
+        <h1 class="h2">Your hold ran out</h1>
+        <p class="muted" style="margin:14px 0 22px">Tickets are held for {ev.hold_minutes} minutes and these have been released. If you did pay, don't worry, we'll either confirm your tickets or refund you automatically.</p>
+        <a class="btn" href={url(`/e/${ev.slug}`)}><span class="btn-label">Try again</span><span class="btn-orb"><Icon name="arrow" size={18} /></span></a>
+      </section>
     )}
     {order.status === "refunded" && (
-      <div class="card">
-        <h1>Order refunded</h1>
-        <p>This order was refunded{order.total_pence ? ` (${moneyExact(order.total_pence, ev.currency)})` : ""} and its tickets no longer work.</p>
-      </div>
+      <section class="state-hero glass panel-lg">
+        <h1 class="h2">Order refunded</h1>
+        <p class="muted" style="margin:14px 0 0">This order was refunded{order.total_pence ? ` (${moneyExact(order.total_pence, ev.currency)})` : ""} and its tickets no longer work.</p>
+      </section>
     )}
 
-    <details class="box" style="margin-top:18px">
-      <summary>Order details</summary>
-      <table class="data" style="margin-top:10px">
-        {items.map((it: any) => <tr><td>{it.quantity} × {it.type_name}{it.tier_name ? ` (${it.tier_name})` : ""}</td><td class="num">{money(it.unit_price_pence * it.quantity, ev.currency)}</td></tr>)}
-        {order.fee_pence > 0 && <tr><td>Booking fee</td><td class="num">{moneyExact(order.fee_pence, ev.currency)}</td></tr>}
-        <tr><td><b>Total</b></td><td class="num"><b>{moneyExact(order.total_pence, ev.currency)}</b></td></tr>
-      </table>
-      <p class="small muted" style="margin-top:10px">Order {order.public_id} · {order.name} · {order.email}</p>
+    <details class="glass panel" style="margin-top:22px">
+      <summary class="spread" style="cursor:pointer;list-style:none"><b>Order summary</b><span class="muted small">{order.public_id}</span></summary>
+      <div class="lines" style="margin-top:16px">
+        {items.map((it: any) => <div class="line"><span>{it.quantity} × {it.type_name}{it.tier_name && it.tier_name !== it.type_name ? ` (${it.tier_name})` : ""}</span><span class="num">{money(it.unit_price_pence * it.quantity, ev.currency)}</span></div>)}
+        {order.fee_pence > 0 && <div class="line"><span>Booking fee</span><span class="num">{moneyExact(order.fee_pence, ev.currency)}</span></div>}
+        <div class="line total"><span>Total</span><span class="num">{moneyExact(order.total_pence, ev.currency)}</span></div>
+      </div>
+      <p class="small muted" style="margin:14px 0 0">{order.name} · {order.email}</p>
     </details>
-  </main>
+  </div>
+  {done && (
+    <script>
+      const el = document.getElementById("celebrate");
+      const key = "celebrated:" + el?.dataset.order;
+      if (el && !sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, "1");
+        setTimeout(() => (window as any).__confetti?.(), 350);
+        (window as any).__buzz?.([12, 60, 18]);
+      }
+    </script>
+  )}
   {order.status === "pending" && (
     <script define:vars={{ api: url(`/api/order/${order.public_id}`) }}>
       let tries = 0;
@@ -103,4 +124,4 @@ const where = [ev.venue, ev.address].filter(Boolean).join(", ");
       poll();
     </script>
   )}
-</Base>
+</Buyer>

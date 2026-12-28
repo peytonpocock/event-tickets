@@ -1,10 +1,11 @@
 ---
 import { getOrg } from "../../lib/org";
-import Base from "../../layouts/Base.astro";
-import { getEnv, brand } from "../../lib/env";
+import Buyer from "../../layouts/Buyer.astro";
+import Icon from "../../components/Icon.astro";
+import TicketStub from "../../components/TicketStub.astro";
+import { getEnv } from "../../lib/env";
 import { loadEvent } from "../../lib/inventory";
-import { qrSvg } from "../../lib/qr";
-import { url, absUrl, fmtDate, fmtTime, fmtDateTime } from "../../lib/util";
+import { url, absUrl } from "../../lib/util";
 
 const env = getEnv(Astro.locals);
 const code = String(Astro.params.code || "").toUpperCase();
@@ -16,17 +17,14 @@ if (!t) return new Response("Ticket not found", { status: 404 });
 const ev = (await loadEvent(env.DB, { id: t.event_id }))!;
 const org = await getOrg(env.DB, ev.org_id);
 ---
-<Base title={`Ticket · ${ev.name}`} org={org} noindex>
-  <main class="narrow">
-    <div class={`ticket ${t.status === "void" ? "void" : ""}`}>
-      <div style="font-weight:800;font-size:22px">{ev.name}</div>
-      <div class="small">{fmtDate(ev.starts_at, { weekday: "long" })}, {fmtTime(ev.starts_at)} · {ev.venue}</div>
-      <div style="font-weight:700;margin-top:8px">{t.type_name}</div>
-      <div class="qr" set:html={qrSvg(absUrl(env, Astro.request, `/t/${t.code}`))} />
-      <div class="code">{t.code}</div>
-      <div class="small">{t.holder_name || t.holder}{t.admits > 1 ? ` · admits ${t.admits}` : ""}</div>
-      {t.checked_in_at && <div class="small" style="color:#a33">Checked in {fmtDateTime(t.checked_in_at)}</div>}
+<Buyer title={`Ticket · ${ev.name}`} org={org} noindex>
+  <div class="col">
+    <div class="spread no-print" style="margin-bottom:18px">
+      <a class="icon-btn" href={url(`/o/${t.public_id}`)} aria-label="Whole order"><Icon name="back" /></a>
+      <span class="eyebrow">Your ticket</span>
+      <span class="icon-btn" style="visibility:hidden"></span>
     </div>
-    <p style="text-align:center;margin-top:16px"><a href={url(`/o/${t.public_id}`)}>See the whole order</a></p>
-  </main>
-</Base>
+    <div class="deck single"><TicketStub ev={ev} t={t} qrText={absUrl(env, Astro.request, `/t/${t.code}`)} holder={t.holder_name || t.holder} /></div>
+    <p class="hint no-print" style="text-align:center;margin-top:4px"><Icon name="sun" size={14} /> Turn your screen brightness up at the door</p>
+  </div>
+</Buyer>

@@ -1,6 +1,7 @@
 ---
-import Base from "../layouts/Base.astro";
-import { getEnv, brand } from "../lib/env";
+import Buyer from "../layouts/Buyer.astro";
+import Icon from "../components/Icon.astro";
+import { getEnv } from "../lib/env";
 import { sendTickets } from "../lib/orders";
 import { EMAIL_RE } from "../lib/util";
 import { getOrg, orgForHost } from "../lib/org";
@@ -23,17 +24,26 @@ if (Astro.request.method === "POST") {
   }
   sent = true; // same message either way, so this can't be used to check who has tickets
 }
+const name = org?.brand_name || (org?.id === 1 ? env.BRAND_NAME : null) || org?.name;
 ---
-<Base title="Resend my tickets" org={org} noindex>
-  <main class="narrow">
-    <h1>Resend my tickets</h1>
+<Buyer title="Find my tickets" org={org} brandName={name || undefined} noindex>
+  <div class="col" style="padding-top:6vh">
     {sent ? (
-      <div class="notice good">If that email has tickets for an upcoming event, they're on their way. Check your spam folder too.</div>
+      <section class="state-hero">
+        <div class="badge-check"><Icon name="mail" size={36} /></div>
+        <h1 class="h1" data-split>Check your inbox</h1>
+        <p class="muted">If that email has tickets for an upcoming event, they're on their way. Have a look in spam too.</p>
+      </section>
     ) : (
-      <form method="post" class="card">
-        <div class="field"><label for="email">The email you booked with</label><input id="email" name="email" type="email" required /></div>
-        <button class="btn" type="submit">Send them again</button>
-      </form>
+      <>
+        <div class="eyebrow">My tickets</div>
+        <h1 class="h1" style="margin:16px 0 14px" data-split>Lost your tickets?</h1>
+        <p class="lead" style="margin-bottom:28px" data-reveal>Pop in the email you booked with and we'll send them straight back over.</p>
+        <form method="post" class="glass panel-lg stack" style="--gap:16px" data-reveal>
+          <div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" required autocomplete="email" placeholder="you@example.com" /></div>
+          <button class="btn lg block" type="submit"><span class="btn-label">Send my tickets</span><span class="btn-orb"><Icon name="arrow" size={18} /></span></button>
+        </form>
+      </>
     )}
-  </main>
-</Base>
+  </div>
+</Buyer>

@@ -1,0 +1,68 @@
+---
+// Layout for every page a ticket buyer sees. Brand comes from the company (theme, colour, fonts).
+import "../styles/buyer.css";
+import Icon from "../components/Icon.astro";
+import { url } from "../lib/util";
+import { type Org } from "../lib/org";
+import { buyerTheme } from "../lib/theme";
+interface Props {
+  title: string; description?: string; image?: string | null; noindex?: boolean; org?: Org | null;
+  brandName?: string; homeHref?: string; nav?: boolean; flush?: boolean; bodyClass?: string;
+}
+const { title, description, image, noindex, org, brandName, homeHref, nav = true, flush, bodyClass } = Astro.props;
+const env = (Astro.locals as any).runtime?.env || {};
+const name = brandName || org?.brand_name || (org?.id === 1 ? env.BRAND_NAME : null) || org?.name || env.BRAND_NAME || "Tickets";
+const theme = buyerTheme(org ?? null);
+const platform = env.PLATFORM_NAME || "peyton.media";
+const home = homeHref || (org && org.id !== 1 ? url(`/c/${org.slug}`) : url("/"));
+---
+<!doctype html>
+<html lang="en-GB" data-theme={theme.mode}>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>{title}</title>
+  {description && <meta name="description" content={description} />}
+  {description && <meta property="og:description" content={description} />}
+  <meta property="og:title" content={title} />
+  <meta property="og:site_name" content={name} />
+  {image && <meta property="og:image" content={image} />}
+  {image && <meta name="twitter:card" content="summary_large_image" />}
+  {noindex && <meta name="robots" content="noindex" />}
+  <meta name="theme-color" content={theme.themeColor} />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  {theme.fontLinks.map((h) => <link rel="stylesheet" href={h} />)}
+  <style set:html={theme.css}></style>
+  <slot name="head" />
+</head>
+<body class={bodyClass}>
+  {nav && (
+    <header class="nav no-print">
+      <a class="nav-brand" href={home}>
+        {org?.logo_url ? <img src={org.logo_url} alt={name} /> : <><span class="nav-dot"></span>{name}</>}
+      </a>
+      <div class="nav-links">
+        <slot name="nav" />
+        <a class="btn glass sm" href={url("/find")}><Icon name="ticket" size={18} /><span>My tickets</span></a>
+      </div>
+    </header>
+  )}
+  <main class={flush ? "flush" : undefined}>
+    <slot />
+  </main>
+  <footer class="foot no-print">
+    <div class="shell">
+      <div class="row" style="--gap:18px">
+        <span>{org?.footer_text || `© ${new Date().getFullYear()} ${name}`}</span>
+        {org?.support_email && <a href={`mailto:${org.support_email}`}>{org.support_email}</a>}
+        {org?.website_url && <a href={org.website_url}>Website</a>}
+        {org?.terms_url && <a href={org.terms_url}>Terms</a>}
+        {org?.privacy_url && <a href={org.privacy_url}>Privacy</a>}
+      </div>
+      {!org?.hide_powered_by && <span class="credit"><Icon name="spark" size={16} />Ticketing by {platform}</span>}
+    </div>
+  </footer>
+  <script>import "../scripts/buyer";</script>
+</body>
+</html>

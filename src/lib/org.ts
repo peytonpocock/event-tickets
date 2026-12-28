@@ -4,7 +4,7 @@ import type { Env } from "./env";
 export interface Org {
   id: number; slug: string; name: string; brand_name: string | null; logo_url: string | null;
   accent_color: string | null; bg_color: string | null; panel_color: string | null; text_color: string | null;
-  font_family: string | null; font_css_url: string | null;
+  font_family: string | null; font_css_url: string | null; theme?: string | null; body_font?: string | null;
   support_email: string | null; website_url: string | null; public_url: string | null; footer_text: string | null;
   terms_url: string | null; privacy_url: string | null; refund_policy: string | null; email_from: string | null;
   currency: string; hide_powered_by: number; stripe_account_id: string | null; stripe_charges_enabled: number;

@@ -1,21 +1,27 @@
 ---
-import Base from "../layouts/Base.astro";
+import Buyer from "../layouts/Buyer.astro";
 import EventList from "../components/EventList.astro";
 import { getEnv } from "../lib/env";
 import { getOrg, orgForHost } from "../lib/org";
-import { nowIso } from "../lib/util";
-import type { EventRow } from "../lib/inventory";
+import { listEvents } from "../lib/listing";
 // A company with its own domain sees only its events here; otherwise this is the main company's list.
 const env = getEnv(Astro.locals);
 const org = (await orgForHost(env.DB, Astro.url.host)) || (await getOrg(env.DB, 1));
-const { results: events } = await env.DB.prepare(
-  "SELECT * FROM events WHERE status = 'published' AND listed = 1 AND org_id = ? AND COALESCE(ends_at, starts_at) > ? ORDER BY starts_at",
-).bind(org?.id ?? 1, nowIso()).all<EventRow>();
-const name = org?.brand_name || org?.name || env.BRAND_NAME || "Tickets";
+const events = await listEvents(env.DB, org?.id ?? 1);
+const name = org?.brand_name || (org?.id === 1 ? env.BRAND_NAME : null) || org?.name || "Tickets";
 ---
-<Base title={`${name} · Upcoming events`} org={org} brandName={org?.id === 1 && !org.brand_name ? env.BRAND_NAME : undefined}>
-  <main class="wrap">
-    <h1>Upcoming events</h1>
-    <EventList events={events} />
-  </main>
-</Base>
+<Buyer title={`${name} · What's on`} org={org} brandName={name} description={`Tickets for upcoming events from ${name}.`}>
+  <div class="shell">
+    <header class="hero-head">
+      <div class="eyebrow" data-reveal>{name}</div>
+      <h1 class="display" style="margin-top:18px" data-split>What's on next</h1>
+      <p class="lead" style="margin-top:22px" data-reveal>Pick a night, grab your tickets, and we'll handle the rest. Tickets land in your inbox in seconds.</p>
+    </header>
+  </div>
+  {events.length > 1 && (
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">{[0, 1].map(() => <span>{events.map((e) => <span>{e.name}</span>)}</span>)}</div>
+    </div>
+  )}
+  <div class="shell"><EventList events={events} brand={name} /></div>
+</Buyer>

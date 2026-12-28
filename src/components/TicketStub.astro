@@ -1,0 +1,35 @@
+---
+import Icon from "./Icon.astro";
+import { qrSvgStyled } from "../lib/qr";
+import { url, fmtDate, fmtTime, fmtDateTime } from "../lib/util";
+interface Props { ev: any; t: any; qrText: string; index?: number; count?: number; holder?: string | null }
+const { ev, t, qrText, index, count, holder } = Astro.props;
+const used = !!t.checked_in_at;
+const voided = t.status === "void";
+const where = [ev.venue, ev.address].filter(Boolean).join(", ");
+---
+<article class={`stub ${used ? "is-used" : ""} ${voided ? "is-void" : ""}`} data-tilt="6">
+  <div class="stub-part stub-top">
+    <div class="stub-holo"></div>
+    {count && count > 1 && <div class="stub-count" style="margin-bottom:12px">Ticket {index} of {count}</div>}
+    <div class="stub-event">{ev.name}</div>
+    <div class="stub-sub">{voided ? "This ticket has been cancelled" : used ? `Checked in ${fmtDateTime(t.checked_in_at)}` : "Show this QR code at the entrance"}</div>
+    <div class="qr-card" set:html={qrSvgStyled(qrText)} />
+    <div class="stub-code">{t.code}</div>
+    {(used || voided) && <div class="stub-stamp">{voided ? "Void" : "Used"}</div>}
+  </div>
+  <div class="stub-perf" aria-hidden="true"></div>
+  <div class="stub-part stub-bottom">
+    <div class="stub-holo"></div>
+    <div class="stub-rows">
+      <div class="stub-row"><span class="orb"><Icon name="ticket" size={18} /></span><div><small>Ticket</small><b>{t.type_name}{t.admits > 1 ? `, admits ${t.admits}` : ""}</b></div></div>
+      {holder && <div class="stub-row"><span class="orb"><Icon name="user" size={18} /></span><div><small>Name</small><b>{holder}</b></div></div>}
+      <div class="stub-row"><span class="orb"><Icon name="calendar" size={18} /></span><div><small>Date and time</small><b>{fmtDate(ev.starts_at, { weekday: "short" })}, {fmtTime(ev.starts_at)}</b></div></div>
+      {where && <div class="stub-row"><span class="orb"><Icon name="pin" size={18} /></span><div><small>Venue</small><b>{where}</b></div></div>}
+    </div>
+    <div class="row no-print" style="--gap:8px;margin-top:18px">
+      <a class="btn glass sm" style="flex:1" href={url(`/api/qr/${t.code}.png`)} download={`ticket-${t.code}.png`}><Icon name="download" size={17} />Save QR</a>
+      <a class="btn glass sm" style="flex:1" href={url(`/t/${t.code}`)}><Icon name="arrow-up-right" size={17} />Open</a>
+    </div>
+  </div>
+</article>

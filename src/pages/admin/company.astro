@@ -1,7 +1,8 @@
 ---
 import Admin from "../../layouts/Admin.astro";
 import { getEnv } from "../../lib/env";
-import { themeCss } from "../../lib/org";
+import { brandPreviewDoc } from "../../lib/brandPreview";
+import { buyerTheme, DISPLAY_FONTS, BODY_FONTS, DEFAULT_ACCENT, DEFAULT_DISPLAY, DEFAULT_BODY } from "../../lib/theme";
 import { url, slugify, CURRENCIES, EMAIL_RE } from "../../lib/util";
 
 const env = getEnv(Astro.locals);
@@ -12,6 +13,8 @@ if (Astro.request.method === "POST") {
   const s = (k: string) => String(f.get(k) ?? "").trim();
   const n = (k: string) => s(k) || null;
   const color = (k: string) => (/^#[0-9a-fA-F]{6}$/.test(s(k)) ? s(k) : null);
+  const custom = !!f.get("custom_colors");
+  const font = (k: string) => (/^[\w\s,"'-]{1,120}$/.test(s(k)) ? s(k) : null);
   const httpsOrNull = (k: string) => (s(k) && /^https?:\/\//.test(s(k)) ? s(k).replace(/\/$/, "") : null);
   const slug = slugify(s("slug") || s("name"));
   if (!s("name")) error = "The company needs a name.";
@@ -22,10 +25,10 @@ if (Astro.request.method === "POST") {
   if (!error) {
     await env.DB.prepare(
       `UPDATE organizations SET name = ?, slug = ?, brand_name = ?, logo_url = ?, accent_color = ?, bg_color = ?, panel_color = ?, text_color = ?,
-       font_family = ?, font_css_url = ?, support_email = ?, website_url = ?, public_url = ?, footer_text = ?, terms_url = ?, privacy_url = ?,
+       font_family = ?, font_css_url = ?, theme = ?, body_font = ?, support_email = ?, website_url = ?, public_url = ?, footer_text = ?, terms_url = ?, privacy_url = ?,
        refund_policy = ?, email_from = ?, currency = ?, hide_powered_by = ? WHERE id = ?`,
-    ).bind(s("name"), slug, n("brand_name"), httpsOrNull("logo_url"), color("accent_color"), color("bg_color"), color("panel_color"), color("text_color"),
-      n("font_family"), httpsOrNull("font_css_url"), n("support_email"), httpsOrNull("website_url"), httpsOrNull("public_url"), n("footer_text"),
+    ).bind(s("name"), slug, n("brand_name"), httpsOrNull("logo_url"), color("accent_color"), custom ? color("bg_color") : null, custom ? color("panel_color") : null, custom ? color("text_color") : null,
+      font("font_family"), httpsOrNull("font_css_url"), s("theme") === "light" ? "light" : "dark", font("body_font"), n("support_email"), httpsOrNull("website_url"), httpsOrNull("public_url"), n("footer_text"),
       httpsOrNull("terms_url"), httpsOrNull("privacy_url"), n("refund_policy"), n("email_from"),
       CURRENCIES.includes(s("currency")) ? s("currency") : "gbp", f.get("hide_powered_by") ? 1 : 0, org.id).run();
     return Astro.redirect(url("/admin/company?ok=Saved"), 303);
@@ -33,6 +36,8 @@ if (Astro.request.method === "POST") {
 }
 const o = org;
 const platformAdmin = (Astro.locals as any).staff?.orgId == null;
+const pvTheme = buyerTheme(o);
+const pvDoc = brandPreviewDoc(pvTheme);
 ---
 <Admin title="Branding" section="brand">
   <div class="page-head">
@@ -59,15 +64,28 @@ const platformAdmin = (Astro.locals as any).staff?.orgId == null;
         <h2>Look and feel</h2>
         <div class="field"><label>Logo image link</label><input name="logo_url" value={o.logo_url ?? ""} placeholder="https://…/logo.png" /><div class="hint">A wide logo on a transparent background works best, shown about 32px tall.</div></div>
         <div class="fields">
-          <div class="field"><label>Accent (buttons)</label><input name="accent_color" type="color" value={o.accent_color || "#f6a623"} /></div>
-          <div class="field"><label>Background</label><input name="bg_color" type="color" value={o.bg_color || "#14102a"} /></div>
-          <div class="field"><label>Cards</label><input name="panel_color" type="color" value={o.panel_color || "#1f1940"} /></div>
-          <div class="field"><label>Text</label><input name="text_color" type="color" value={o.text_color || "#f4efe2"} /></div>
+          <div class="field"><label>Mode</label>
+            <select name="theme" data-pv="theme"><option value="dark" selected={o.theme !== "light"}>Dark, moody and glassy</option><option value="light" selected={o.theme === "light"}>Light, bright and airy</option></select></div>
+          <div class="field"><label>Brand colour</label><input name="accent_color" type="color" data-pv="accent" style="height:48px;padding:4px;cursor:pointer" value={o.accent_color || DEFAULT_ACCENT} />
+            <div class="hint">Buttons, highlights and the glow behind pages. Text on it turns dark or light automatically.</div></div>
         </div>
         <div class="fields">
-          <div class="field"><label>Font</label><input name="font_family" value={o.font_family ?? ""} placeholder='"Space Grotesk", sans-serif' /></div>
-          <div class="field"><label>Font stylesheet link</label><input name="font_css_url" value={o.font_css_url ?? ""} placeholder="https://fonts.googleapis.com/css2?family=…" /></div>
+          <div class="field"><label>Headline font</label><input name="font_family" list="display-fonts" data-pv="display" value={o.font_family ?? ""} placeholder={DEFAULT_DISPLAY} />
+            <div class="hint">Any <a href="https://fonts.google.com" target="_blank">Google Font</a> name, loaded automatically.</div></div>
+          <div class="field"><label>Body font</label><input name="body_font" list="body-fonts" data-pv="body" value={o.body_font ?? ""} placeholder={DEFAULT_BODY} /></div>
         </div>
+        <datalist id="display-fonts">{DISPLAY_FONTS.map((f) => <option value={f} />)}</datalist>
+        <datalist id="body-fonts">{BODY_FONTS.map((f) => <option value={f} />)}</datalist>
+        <details class="box" style="margin-top:4px">
+          <summary>Advanced</summary>
+          <label class="check" style="margin-top:12px"><input type="checkbox" name="custom_colors" checked={!!(o.bg_color || o.panel_color || o.text_color)} /> Override background, card and text colours</label>
+          <div class="fields" style="margin-top:10px">
+            <div class="field"><label>Background</label><input name="bg_color" type="color" value={o.bg_color || (o.theme === "light" ? "#f3f1ec" : "#09090b")} /></div>
+            <div class="field"><label>Cards</label><input name="panel_color" type="color" value={o.panel_color || (o.theme === "light" ? "#ffffff" : "#141417")} /></div>
+            <div class="field"><label>Text</label><input name="text_color" type="color" value={o.text_color || (o.theme === "light" ? "#0c0c10" : "#f6f5f2")} /></div>
+          </div>
+          <div class="field"><label>Font stylesheet link (for fonts not on Google Fonts, e.g. Adobe Fonts)</label><input name="font_css_url" value={o.font_css_url ?? ""} placeholder="https://use.typekit.net/xxxx.css" /></div>
+        </details>
       </div>
       <div class="card">
         <h2>White label</h2>
@@ -90,22 +108,31 @@ const platformAdmin = (Astro.locals as any).staff?.orgId == null;
       <div><button class="btn">Save changes</button></div>
     </div>
     <div class="card" style="position:sticky;top:16px">
-      <h2>Preview</h2>
-      <div style={`border-radius:12px;overflow:hidden;border:1px solid var(--line);background:${o.bg_color || "#14102a"};color:${o.text_color || "#f4efe2"};font-family:${o.font_family || "inherit"}`}>
-        <div style="padding:14px 16px;border-bottom:1px solid rgba(255,255,255,.12)">
-          {o.logo_url ? <img src={o.logo_url} alt="" style="height:26px" /> : <b style={`color:${o.accent_color || "#f6a623"};letter-spacing:2px;text-transform:uppercase;font-size:13px`}>{o.brand_name || o.name}</b>}
-        </div>
-        <div style="padding:16px">
-          <div style="font-size:22px;font-weight:800">Your event name</div>
-          <div style="opacity:.75;margin-bottom:12px">Saturday, 7pm · Your venue</div>
-          <div style={`background:${o.panel_color || "#1f1940"};border-radius:10px;padding:14px`}>
-            <div style="font-weight:700">General admission</div>
-            <div style="font-size:20px;font-weight:800;margin-bottom:10px">£10</div>
-            <div style={`background:${o.accent_color || "#f6a623"};color:#111;text-align:center;border-radius:8px;padding:10px;font-weight:700`}>Get tickets</div>
-          </div>
-        </div>
-      </div>
-      <p class="hint" style="margin-top:8px">Save to update the preview.</p>
+      <div class="spread"><h2 style="margin:0">Live preview</h2><span class="small muted">Updates as you type</span></div>
+      <iframe id="pv" title="Brand preview" style="width:100%;height:560px;border:0;border-radius:14px;margin-top:12px;background:#000" srcdoc={pvDoc}></iframe>
+      <p class="hint" style="margin-top:8px">Save, then open your public page to see it everywhere.</p>
     </div>
   </form>
+  <script>
+    // Live brand preview: rebuild the theme variables as fields change.
+    const fr = document.getElementById("pv") as HTMLIFrameElement;
+    const get = (k: string) => (document.querySelector(`[data-pv=${k}]`) as HTMLInputElement | null)?.value.trim() || "";
+    const lum = (hex: string) => { const c = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+    const loaded = new Set<string>();
+    const loadFont = (doc: Document, name: string) => {
+      if (!/^[A-Za-z0-9 ]{2,60}$/.test(name) || loaded.has(name)) return;
+      loaded.add(name);
+      for (const w of [400, 700, 800]) { const l = doc.createElement("link"); l.rel = "stylesheet"; l.href = `https://fonts.googleapis.com/css2?family=${name.replace(/\s+/g, "+")}:wght@${w}&display=swap`; doc.head.append(l); }
+    };
+    const apply = () => {
+      const doc = fr.contentDocument; if (!doc?.head) return;
+      const accent = get("accent") || "#ff7a1a", display = get("display") || "Bricolage Grotesque", body = get("body") || "Manrope";
+      loadFont(doc, display); loadFont(doc, body);
+      doc.documentElement.dataset.theme = get("theme") === "light" ? "light" : "dark";
+      const q = (f: string) => (f.includes(",") ? f : `"${f}", system-ui, sans-serif`);
+      doc.getElementById("t")!.textContent = `:root:root{--accent:${accent};--on-accent:${lum(accent) > 0.32 ? "#0b0b0f" : "#fff"};--font-display:${q(display)};--font-body:${q(body)}}`;
+    };
+    document.querySelectorAll("[data-pv]").forEach((el) => { el.addEventListener("input", apply); el.addEventListener("change", apply); });
+    fr.addEventListener("load", apply);
+  </script>
 </Admin>

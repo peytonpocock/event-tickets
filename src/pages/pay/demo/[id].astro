@@ -1,10 +1,11 @@
 ---
 import { getOrg } from "../../../lib/org";
-import Base from "../../../layouts/Base.astro";
-import { getEnv, brand, paymentsMode } from "../../../lib/env";
+import Buyer from "../../../layouts/Buyer.astro";
+import Icon from "../../../components/Icon.astro";
+import { getEnv, paymentsMode } from "../../../lib/env";
 import { loadEvent } from "../../../lib/inventory";
 import { getOrderByPublic, orderItems, markPaid } from "../../../lib/orders";
-import { url, moneyExact, fmtTime } from "../../../lib/util";
+import { url, moneyExact, fmtTime, fmtDate } from "../../../lib/util";
 
 // Pretend payment page, only when PAYMENTS_MODE=demo. Lets you test the whole flow without Stripe.
 const env = getEnv(Astro.locals);
@@ -22,19 +23,64 @@ if (Astro.request.method === "POST") {
 const ev = (await loadEvent(env.DB, { id: order.event_id }))!;
 const org = await getOrg(env.DB, ev.org_id);
 const items = await orderItems(env.DB, order.id);
+const count = items.reduce((n: number, it: any) => n + it.quantity, 0);
+const sub = order.total_pence - order.fee_pence;
 ---
-<Base title="Test payment" org={org} noindex>
-  <main class="narrow">
-    <div class="notice warn">Test mode. This stands in for Stripe's payment page. No money moves.</div>
-    <div class="card">
-      <h1>Pay {moneyExact(order.total_pence, ev.currency)}</h1>
-      <p class="muted">{ev.name} · held until {fmtTime(order.hold_expires_at)}</p>
-      <ul>{items.map((it: any) => <li>{it.quantity} × {it.type_name} ({it.tier_name}) at {moneyExact(it.unit_price_pence, ev.currency)}</li>)}</ul>
-      {order.fee_pence > 0 && <p class="small">Includes {moneyExact(order.fee_pence, ev.currency)} booking fee.</p>}
-      <form method="post" class="row">
-        <button class="btn" name="action" value="pay">Pay (test)</button>
-        <button class="btn secondary" name="action" value="cancel">Cancel</button>
-      </form>
+<Buyer title="Checkout" org={org} noindex>
+  <div class="col stack" style="--gap:16px">
+    <div class="spread">
+      <h1 class="h2">Checkout</h1>
+      <span class="chip soft">Test mode</span>
     </div>
-  </main>
-</Base>
+    <div class="glass panel row" style="--gap:14px;flex-wrap:nowrap">
+      {ev.image_url ? <img src={ev.image_url} alt="" style="width:64px;height:64px;border-radius:16px;object-fit:cover" /> : <span class="badge-check" style="width:64px;height:64px;margin:0;animation:none;box-shadow:none;border-radius:16px"><Icon name="ticket" /></span>}
+      <div style="min-width:0"><b style="display:block">{ev.name}</b><span class="small muted">{fmtDate(ev.starts_at, { weekday: "short" })}, {fmtTime(ev.starts_at)}{ev.venue ? ` · ${ev.venue}` : ""}</span></div>
+    </div>
+    <div class="glass panel">
+      <div class="eyebrow" style="margin-bottom:14px">Ticket summary</div>
+      <div class="lines">
+        {items.map((it: any) => <div class="line"><span>{it.quantity} × {it.type_name}</span><span class="num">{moneyExact(it.unit_price_pence * it.quantity, ev.currency)}</span></div>)}
+        {order.fee_pence > 0 && <div class="line"><span>Booking fee</span><span class="num">{moneyExact(order.fee_pence, ev.currency)}</span></div>}
+        <div class="line total"><span>Total</span><span class="num">{moneyExact(order.total_pence, ev.currency)}</span></div>
+      </div>
+      <p class="small muted" style="margin:14px 0 0"><Icon name="clock" size={14} /> Held for you until {fmtTime(order.hold_expires_at)}</p>
+    </div>
+    <form method="post" id="payform" class="stack" style="--gap:12px">
+      <div class="eyebrow">Payment method</div>
+      <div>
+        <label class="pay-method"><Icon name="card" /><span><b>Test card</b><br /><span class="small muted">•••• 4242</span></span><input type="radio" name="m" checked /></label>
+        <label class="pay-method"><Icon name="spark" /><span><b>Wallet</b><br /><span class="small muted">Apple Pay or Google Pay</span></span><input type="radio" name="m" /></label>
+      </div>
+      <p class="hint" style="margin:0">This page stands in for Stripe while you test. No money moves.</p>
+      <button class="btn lg block" name="action" value="pay" id="paybtn"><span class="btn-label">Pay {moneyExact(order.total_pence, ev.currency)}</span><span class="btn-orb"><Icon name="lock" size={17} /></span></button>
+      <button class="btn ghost block" name="action" value="cancel" formnovalidate>Cancel and release tickets</button>
+    </form>
+  </div>
+  <div class="pay-overlay" id="ov" aria-hidden="true">
+    <div class="glass">
+      <div class="badge-check"><Icon name="check" size={40} /></div>
+      <div class="h2" style="margin-top:22px">Payment successful</div>
+      <p class="muted small" style="margin:10px 0 0">Getting your tickets ready…</p>
+    </div>
+  </div>
+  <script>
+    const f = document.getElementById("payform") as HTMLFormElement;
+    let done = false;
+    f.addEventListener("submit", (e) => {
+      const btn = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+      if (done || btn?.value !== "pay") return;
+      e.preventDefault();
+      done = true;
+      btn.classList.add("is-busy");
+      btn.querySelector(".btn-label")!.textContent = "Processing";
+      setTimeout(() => {
+        const ov = document.getElementById("ov")!;
+        ov.innerHTML = ov.innerHTML; // restart the tick animation
+        ov.classList.add("on");
+        (window as any).__buzz?.(20);
+        const h = document.createElement("input"); h.type = "hidden"; h.name = "action"; h.value = "pay"; f.append(h);
+        setTimeout(() => f.submit(), 1100);
+      }, 700);
+    });
+  </script>
+</Buyer>

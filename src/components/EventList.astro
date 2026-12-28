@@ -1,17 +1,41 @@
 ---
-import type { EventRow } from "../lib/inventory";
-import { url, fmtDate, fmtTime } from "../lib/util";
-interface Props { events: EventRow[] }
-const { events } = Astro.props;
+import Icon from "./Icon.astro";
+import type { ListedEvent } from "../lib/listing";
+import { url, money, fmtDate, fmtTime, nowIso } from "../lib/util";
+interface Props { events: ListedEvent[]; brand: string }
+const { events, brand } = Astro.props;
+const now = nowIso();
+const day = (iso: string) => new Intl.DateTimeFormat("en-GB", { day: "2-digit", timeZone: "Europe/London" }).format(new Date(iso));
+const mon = (iso: string) => new Intl.DateTimeFormat("en-GB", { month: "short", timeZone: "Europe/London" }).format(new Date(iso));
 ---
-{events.length === 0 && <p class="muted">Nothing on sale right now. Check back soon.</p>}
-<div class="grid">
-  {events.map((e) => (
-    <a class="card event-card" href={url(`/e/${e.slug}`)}>
-      {e.image_url && <img src={e.image_url} alt="" />}
-      <h2>{e.name}</h2>
-      <p class="muted">{fmtDate(e.starts_at)}, {fmtTime(e.starts_at)}</p>
-      {e.venue && <p class="muted">{e.venue}</p>}
-    </a>
-  ))}
-</div>
+{events.length === 0 ? (
+  <div class="empty" data-reveal>
+    <div class="orb-lg"></div>
+    <h2 class="h2">Nothing on sale just now</h2>
+    <p class="muted" style="margin-top:12px">New dates from {brand} land here first. Check back soon.</p>
+  </div>
+) : (
+  <div class="ev-grid">
+    {events.map((e, i) => {
+      const soon = e.on_sale_at && e.on_sale_at > now;
+      return (
+        <a class="ev-card" href={url(`/e/${e.slug}`)} data-tilt="4" data-reveal style={`--i:${i % 3}`}>
+          {e.image_url ? <img class="ev-img" src={e.image_url} alt="" loading={i < 3 ? "eager" : "lazy"} style={`view-transition-name:ev-img-${e.id}`} /> : <div class="ev-fallback" style={`view-transition-name:ev-img-${e.id}`}></div>}
+          <div class="ev-date" aria-hidden="true"><b>{day(e.starts_at)}</b><span>{mon(e.starts_at)}</span></div>
+          <div class="ev-tag">
+            {soon ? <span class="chip">On sale {fmtDate(e.on_sale_at!)}</span> : <span class="chip accent"><span class="live-dot"></span>On sale</span>}
+          </div>
+          <div class="ev-body">
+            <div class="grow">
+              <h2>{e.name}</h2>
+              <p><Icon name="clock" size={15} />{fmtDate(e.starts_at, { year: undefined })}, {fmtTime(e.starts_at)}</p>
+              {e.venue && <p style="margin-top:4px"><Icon name="pin" size={15} />{e.venue}</p>}
+              {e.from_pence != null && <div class="ev-price">{e.from_pence === 0 ? "Free" : <><small>From</small>{money(e.from_pence, e.currency)}</>}</div>}
+            </div>
+            <span class="ev-go" aria-hidden="true"><Icon name="arrow-up-right" size={22} /></span>
+          </div>
+        </a>
+      );
+    })}
+  </div>
+)}
