@@ -29,6 +29,9 @@ export async function eventStats(db: D1Database, eventId: number): Promise<Event
   };
 }
 
+/** Only plain web links (no javascript: or data: links). */
+export const httpUrl = (v: string) => (/^https?:\/\/[^\s"<>]+$/i.test(v) ? v : null);
+
 export function parseEventForm(f: FormData) {
   const s = (k: string) => String(f.get(k) ?? "").trim();
   const b = (k: string) => (f.get(k) ? 1 : 0);
@@ -44,8 +47,8 @@ export function parseEventForm(f: FormData) {
     ends_at: localToUtc(s("ends_at")),
     doors_note: s("doors_note") || null,
     age_note: s("age_note") || null,
-    image_url: s("image_url") || null,
-    info_url: s("info_url") || null,
+    image_url: httpUrl(s("image_url")),
+    info_url: httpUrl(s("info_url")),
     capacity: intOrNull(s("capacity")),
     on_sale_at: localToUtc(s("on_sale_at")),
     off_sale_at: localToUtc(s("off_sale_at")),

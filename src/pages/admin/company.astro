@@ -15,6 +15,7 @@ if (Astro.request.method === "POST") {
   const color = (k: string) => (/^#[0-9a-fA-F]{6}$/.test(s(k)) ? s(k) : null);
   const custom = !!f.get("custom_colors");
   const font = (k: string) => (/^[\w\s,"'-]{1,120}$/.test(s(k)) ? s(k) : null);
+  const platformAdminPost = (Astro.locals as any).staff?.orgId == null;
   const httpsOrNull = (k: string) => (s(k) && /^https?:\/\//.test(s(k)) ? s(k).replace(/\/$/, "") : null);
   const slug = slugify(s("slug") || s("name"));
   if (!s("name")) error = "The company needs a name.";
@@ -28,8 +29,8 @@ if (Astro.request.method === "POST") {
        font_family = ?, font_css_url = ?, theme = ?, body_font = ?, support_email = ?, website_url = ?, public_url = ?, footer_text = ?, terms_url = ?, privacy_url = ?,
        refund_policy = ?, email_from = ?, currency = ?, hide_powered_by = ? WHERE id = ?`,
     ).bind(s("name"), slug, n("brand_name"), httpsOrNull("logo_url"), color("accent_color"), custom ? color("bg_color") : null, custom ? color("panel_color") : null, custom ? color("text_color") : null,
-      font("font_family"), httpsOrNull("font_css_url"), s("theme") === "light" ? "light" : "dark", font("body_font"), n("support_email"), httpsOrNull("website_url"), httpsOrNull("public_url"), n("footer_text"),
-      httpsOrNull("terms_url"), httpsOrNull("privacy_url"), n("refund_policy"), n("email_from"),
+      font("font_family"), httpsOrNull("font_css_url"), s("theme") === "light" ? "light" : "dark", font("body_font"), n("support_email"), httpsOrNull("website_url"), (platformAdminPost ? httpsOrNull("public_url") : org.public_url), n("footer_text"),
+      httpsOrNull("terms_url"), httpsOrNull("privacy_url"), n("refund_policy"), platformAdminPost ? n("email_from") : org.email_from,
       CURRENCIES.includes(s("currency")) ? s("currency") : "gbp", f.get("hide_powered_by") ? 1 : 0, org.id).run();
     return Astro.redirect(url("/admin/company?ok=Saved"), 303);
   }
@@ -89,9 +90,9 @@ const pvDoc = brandPreviewDoc(pvTheme);
       </div>
       <div class="card">
         <h2>White label</h2>
-        <div class="field"><label>Own ticket site address</label><input name="public_url" value={o.public_url ?? ""} placeholder="https://tickets.yourcompany.com" />
-          <div class="hint">When this address points at the ticket app, its home page lists only this company's events, and emails and Stripe links use it.</div></div>
-        <div class="field"><label>Email sender</label><input name="email_from" value={o.email_from ?? ""} placeholder="Club Night <tickets@clubnight.com>" />
+        <div class="field"><label>Own ticket site address</label><input name="public_url" value={o.public_url ?? ""} placeholder="https://tickets.yourcompany.com" disabled={!platformAdmin} />
+          <div class="hint">When this address points at the ticket app, its home page lists only this company's events, and emails and Stripe links use it.{!platformAdmin ? " Ask the platform to set this up." : ""}</div></div>
+        <div class="field"><label>Email sender</label><input name="email_from" value={o.email_from ?? ""} placeholder="Club Night <tickets@clubnight.com>" disabled={!platformAdmin} />
           <div class="hint">The domain has to be verified in the platform's Resend account. Leave blank to send from the platform address under your name.</div></div>
         <label class="check"><input type="checkbox" name="hide_powered_by" checked={!!o.hide_powered_by} disabled={!platformAdmin} /> Hide "Ticketing by" credit{!platformAdmin ? " (ask the platform to change this)" : ""}</label>
         {!platformAdmin && o.hide_powered_by ? <input type="hidden" name="hide_powered_by" value="1" /> : null}

@@ -3,6 +3,7 @@ import Base from "../../layouts/Base.astro";
 import { getEnv, brand } from "../../lib/env";
 import { getStaff, getDoorPin, verifyPassword, setDoorPinSession, clearSessions, login, setStaffSession } from "../../lib/auth";
 import { url, fmtDate, fmtTime } from "../../lib/util";
+import { clientIp, locked, recordFailure, clearFailures } from "../../lib/throttle";
 import type { EventRow } from "../../lib/inventory";
 
 const env = getEnv(Astro.locals);
@@ -12,18 +13,29 @@ if (Astro.request.method === "POST") {
   await new Promise((r) => setTimeout(r, 500));
   if (f.get("action") === "logout") { clearSessions(Astro.cookies); return Astro.redirect(url("/door"), 303); }
   if (f.get("action") === "team") {
-    const who = await login(env, String(f.get("email") || ""), String(f.get("password") || ""));
-    if (who) { await setStaffSession(env, Astro.cookies, who); return Astro.redirect(url("/door"), 303); }
-    error = "That email and password don't match.";
+    const email = String(f.get("email") || "").trim().toLowerCase();
+    const keys = [`login-ip:${clientIp(Astro.request)}`, `login-acct:${email}`];
+    if (await locked(env.DB, [[keys[0], 10, 15], [keys[1], 20, 15]])) error = "Too many wrong attempts. Wait 15 minutes and try again.";
+    else {
+      const who = await login(env, email, String(f.get("password") || ""));
+      if (who) { await clearFailures(env.DB, [keys[1]]); await setStaffSession(env, Astro.cookies, who); return Astro.redirect(url("/door"), 303); }
+      await recordFailure(env.DB, keys);
+      error = "That email and password don't match.";
+    }
   } else {
     const eventId = Number(f.get("event"));
     const ev = await env.DB.prepare("SELECT id, door_pin_hash FROM events WHERE id = ?").bind(eventId).first<any>();
     const name = String(f.get("name") || "").trim().slice(0, 40) || "Door";
-    if (ev && (await verifyPassword(String(f.get("pin") || ""), ev.door_pin_hash))) {
+    const keys = [`pin-ip:${clientIp(Astro.request)}`, `pin-ev:${eventId}`];
+    // 8 wrong PINs from one connection, or 40 on one event, locks for 15 minutes
+    if (await locked(env.DB, [[keys[0], 8, 15], [keys[1], 40, 15]])) error = "Too many wrong PINs. Wait 15 minutes, or ask an admin.";
+    else if (ev && (await verifyPassword(String(f.get("pin") || ""), ev.door_pin_hash))) {
       await setDoorPinSession(env, Astro.cookies, eventId, name);
       return Astro.redirect(url(`/door/scan?event=${eventId}`), 303);
+    } else {
+      await recordFailure(env.DB, keys);
+      error = "Wrong PIN for that event.";
     }
-    error = "Wrong PIN for that event.";
   }
 }
 const staff = await getStaff(env, Astro.cookies);

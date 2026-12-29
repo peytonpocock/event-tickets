@@ -3,21 +3,28 @@ import Base from "../../layouts/Base.astro";
 import { getEnv, brand } from "../../lib/env";
 import { login, setStaffSession, getStaff } from "../../lib/auth";
 import { url } from "../../lib/util";
+import { clientIp, locked, recordFailure, clearFailures } from "../../lib/throttle";
 
 const env = getEnv(Astro.locals);
 const nextRaw = Astro.url.searchParams.get("next") || "";
-const next = nextRaw.startsWith("/") && !nextRaw.startsWith("//") ? nextRaw : url("/admin");
+const next = /^\/(?![\/\\])[^\\]*$/.test(nextRaw) ? nextRaw : url("/admin");
 let error = "";
 const setupMissing = !env.ADMIN_EMAIL || !env.ADMIN_PASSWORD;
 if (Astro.request.method === "POST") {
   const f = await Astro.request.formData();
   await new Promise((r) => setTimeout(r, 400)); // slow down guessing
-  const who = await login(env, String(f.get("email") || ""), String(f.get("password") || ""));
-  if (who) {
+  const email = String(f.get("email") || "").trim().toLowerCase();
+  const ipKey = `login-ip:${clientIp(Astro.request)}`, acctKey = `login-acct:${email}`;
+  // 10 wrong tries from one connection, or 20 on one account, locks for 15 minutes
+  const blocked = await locked(env.DB, [[ipKey, 10, 15], [acctKey, 20, 15]]);
+  const who = blocked ? null : await login(env, email, String(f.get("password") || ""));
+  if (!who && !blocked) await recordFailure(env.DB, [ipKey, acctKey]);
+  if (who) await clearFailures(env.DB, [acctKey]);
+  if (blocked) error = "Too many wrong attempts. Wait 15 minutes and try again.";
+  else if (who) {
     await setStaffSession(env, Astro.cookies, who);
     return Astro.redirect(who.role === "admin" ? next : url("/door"), 303);
-  }
-  error = "That email and password don't match.";
+  } else error = "That email and password don't match.";
 } else if (await getStaff(env, Astro.cookies)) {
   return Astro.redirect(next);
 }

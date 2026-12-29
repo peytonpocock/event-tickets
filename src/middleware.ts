@@ -39,6 +39,14 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     (ctx.locals as any).org = org;
   }
   const res = await next();
+  try {
+    // Basic hardening for every page: no framing by other sites, no MIME sniffing, no leaking full URLs.
+    res.headers.set("X-Frame-Options", "SAMEORIGIN");
+    res.headers.set("Content-Security-Policy", "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+    res.headers.set("X-Content-Type-Options", "nosniff");
+    res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.headers.set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+  } catch { /* immutable headers on some responses */ }
   if (path.startsWith("/admin") || path.startsWith("/door") || path.startsWith("/api/door")) {
     try {
       res.headers.set("Cache-Control", "no-store");
