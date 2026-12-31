@@ -296,3 +296,17 @@ export async function sendTickets(env: Env, orderId: number, request: Request | 
 }
 
 export { money };
+
+/**
+ * Re-sends tickets for upcoming events booked with this email (optionally one event only).
+ * Each order is emailed at most once every 5 minutes so this can't be used to spam someone.
+ */
+export async function resendTicketsTo(env: Env, email: string, request: Request | null, eventId: number | null = null) {
+  const { results } = await env.DB.prepare(
+    `SELECT o.id FROM orders o JOIN events e ON e.id = o.event_id WHERE o.email = ? AND o.status IN ('paid','comp')
+     AND (o.emailed_at IS NULL OR o.emailed_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-5 minutes'))
+     AND COALESCE(e.ends_at, e.starts_at) > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')
+     AND (? IS NULL OR o.event_id = ?) LIMIT 10`,
+  ).bind(email, eventId, eventId).all<{ id: number }>();
+  for (const r of results) await sendTickets(env, r.id, request);
+}
