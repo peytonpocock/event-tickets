@@ -7,22 +7,29 @@ import { mayShop } from "../../lib/queue";
 import { createCheckoutSession } from "../../lib/stripe";
 import { getOrg, orgUrl } from "../../lib/org";
 import { parseQuestions, readAnswers } from "../../lib/questions";
-import { url, absUrl, readForm, EMAIL_RE, PHONE_RE } from "../../lib/util";
+import { url, absUrl, readForm, json, EMAIL_RE, PHONE_RE } from "../../lib/util";
+import { embedReturnUrl, withOrder } from "../../lib/embed";
 
 export const prerender = false;
 
-export const POST: APIRoute = async ({ request, locals, cookies, redirect }) => {
+export const POST: APIRoute = async ({ request, locals, cookies, redirect: redirect_ }) => {
   const env = getEnv(locals);
-  const f = await readForm(request);
+  // An event's own website (for example the Jam Packed landing page) posts here with
+  // Accept: application/json and gets { redirect } or { error } back instead of a redirect.
+  const wantsJson = (request.headers.get("accept") || "").includes("application/json");
+  const redirect = (to: string, status = 303) => (wantsJson ? json({ ok: true, redirect: to }) : redirect_(to, status as 303));
+  let f: Record<string, string>;
+  try { f = await readForm(request); } catch { return wantsJson ? json({ ok: false, error: "Couldn't read that, try again." }, 400) : new Response("Bad request", { status: 400 }); }
   const ev = await loadEvent(env.DB, { slug: f.event || "" });
-  if (!ev) return new Response("Event not found", { status: 404 });
+  if (!ev) return wantsJson ? json({ ok: false, error: "Event not found" }, 404) : new Response("Event not found", { status: 404 });
+  const returnUrl = wantsJson ? embedReturnUrl(ev, f.return) : null;
   const codes = (f.codes || "").split(",").map((c) => c.trim()).filter(Boolean).slice(0, 5);
   const codeQs = codes.length ? `&code=${encodeURIComponent(codes.join(","))}` : "";
-  const back = (msg: string) => redirect(url(`/e/${ev.slug}?error=${encodeURIComponent(msg)}${codeQs}#tickets`), 303);
+  const back = (msg: string) => wantsJson ? json({ ok: false, error: msg }, 400) : redirect_(url(`/e/${ev.slug}?error=${encodeURIComponent(msg)}${codeQs}#tickets`), 303);
 
   if (f.website) return back("Something went wrong, try again.");
   const isPreview = ev.status !== "published";
-  if (isPreview && !(await getStaff(env, cookies))) return new Response("Event not found", { status: 404 });
+  if (isPreview && !(await getStaff(env, cookies))) return wantsJson ? json({ ok: false, error: "Tickets aren't on sale yet." }, 404) : new Response("Event not found", { status: 404 });
   if (!isPreview && !(await mayShop(env.DB, ev, cookies))) return redirect(url(`/e/${ev.slug}/queue`), 303);
 
   const name = (f.name || "").trim().slice(0, 80);
@@ -61,8 +68,9 @@ export const POST: APIRoute = async ({ request, locals, cookies, redirect }) => 
   );
   if ("error" in result) return back(result.error);
   const { order } = result;
+  if (returnUrl) await env.DB.prepare("UPDATE orders SET return_url = ? WHERE id = ?").bind(returnUrl, order.id).run();
 
-  if (order.status === "paid" || order.status === "comp") return redirect(url(`/o/${order.public_id}`), 303);
+  if (order.status === "paid" || order.status === "comp") return redirect(returnUrl ? withOrder(returnUrl, order.public_id, "paid") : url(`/o/${order.public_id}`), 303);
 
   if (route.mode === "demo") return redirect(url(`/pay/demo/${order.public_id}`), 303);
   if (route.mode === "off") {
@@ -91,8 +99,8 @@ export const POST: APIRoute = async ({ request, locals, cookies, redirect }) => 
       currency: ev.currency || org?.currency || "gbp",
       account: route.account,
       applicationFee: platformFee,
-      successUrl: site(`/o/${order.public_id}?paid=1`),
-      cancelUrl: site(`/o/${order.public_id}?cancelled=1`),
+      successUrl: returnUrl ? withOrder(returnUrl, order.public_id, "paid") : site(`/o/${order.public_id}?paid=1`),
+      cancelUrl: returnUrl ? withOrder(returnUrl, order.public_id, "cancelled") : site(`/o/${order.public_id}?cancelled=1`),
       expiresAt: Date.now() + 31 * 60_000, // Stripe's minimum is 30 minutes
     });
     await env.DB.prepare("UPDATE orders SET stripe_session_id = ?, stripe_account_id = ?, platform_fee_pence = ? WHERE id = ?")

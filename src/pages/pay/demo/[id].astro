@@ -5,6 +5,7 @@ import Icon from "../../../components/Icon.astro";
 import { getEnv, paymentsMode } from "../../../lib/env";
 import { loadEvent } from "../../../lib/inventory";
 import { getOrderByPublic, orderItems, markPaid } from "../../../lib/orders";
+import { withOrder } from "../../../lib/embed";
 import { url, moneyExact, fmtTime, fmtDate } from "../../../lib/util";
 
 // Pretend payment page, only when PAYMENTS_MODE=demo. Lets you test the whole flow without Stripe.
@@ -16,7 +17,13 @@ if (Astro.request.method === "POST") {
   const f = await Astro.request.formData();
   if (f.get("action") === "pay") {
     await markPaid(env, order, `demo_${order.public_id}`, Astro.request);
-    return Astro.redirect(url(`/o/${order.public_id}?paid=1`), 303);
+    const ret = (order as any).return_url as string | null;
+    return Astro.redirect(ret ? withOrder(ret, order.public_id, "paid") : url(`/o/${order.public_id}?paid=1`), 303);
+  }
+  const ret = (order as any).return_url as string | null;
+  if (ret) {
+    await env.DB.prepare("UPDATE orders SET status = 'cancelled', note = 'Buyer left the payment page' WHERE id = ? AND status = 'pending'").bind(order.id).run();
+    return Astro.redirect(withOrder(ret, order.public_id, "cancelled"), 303);
   }
   return Astro.redirect(url(`/o/${order.public_id}?cancelled=1`), 303);
 }

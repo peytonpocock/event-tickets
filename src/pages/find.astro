@@ -2,7 +2,7 @@
 import Buyer from "../layouts/Buyer.astro";
 import Icon from "../components/Icon.astro";
 import { getEnv } from "../lib/env";
-import { sendTickets } from "../lib/orders";
+import { resendTicketsTo } from "../lib/orders";
 import { EMAIL_RE } from "../lib/util";
 import { getOrg, orgForHost } from "../lib/org";
 
@@ -14,14 +14,7 @@ let sent = false;
 if (Astro.request.method === "POST") {
   const f = await Astro.request.formData();
   const email = String(f.get("email") || "").trim().toLowerCase();
-  if (EMAIL_RE.test(email)) {
-    const { results } = await env.DB.prepare(
-      `SELECT o.id FROM orders o JOIN events e ON e.id = o.event_id WHERE o.email = ? AND o.status IN ('paid','comp')
-       AND (o.emailed_at IS NULL OR o.emailed_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-5 minutes'))
-       AND COALESCE(e.ends_at, e.starts_at) > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day') LIMIT 10`,
-    ).bind(email).all<{ id: number }>();
-    for (const r of results) await sendTickets(env, r.id, Astro.request);
-  }
+  if (EMAIL_RE.test(email)) await resendTicketsTo(env, email, Astro.request);
   sent = true; // same message either way, so this can't be used to check who has tickets
 }
 const name = org?.brand_name || (org?.id === 1 ? env.BRAND_NAME : null) || org?.name;
