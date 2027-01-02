@@ -1,6 +1,9 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { nowIso } from "./util";
 
+/** "Only X left" appears once this many tickets or fewer remain (when the event has it switched on). */
+export const LOW_STOCK = 30;
+
 export interface EventRow {
   id: number; slug: string; name: string; subtitle: string | null; description: string | null;
   venue: string | null; address: string | null; starts_at: string; ends_at: string | null;

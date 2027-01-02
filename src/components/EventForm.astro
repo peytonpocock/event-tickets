@@ -54,7 +54,7 @@ const isNew = !e.id;
       <div class="field"><label for="hold_minutes">Hold tickets while paying (minutes)</label><input id="hold_minutes" name="hold_minutes" type="number" min="3" max="60" value={e.hold_minutes ?? 12} /></div>
     </div>
     <label class="check"><input type="checkbox" name="waitlist_enabled" checked={e.waitlist_enabled ?? 1 ? true : false} /> Offer a waiting list when sold out</label>
-    <label class="check"><input type="checkbox" name="show_remaining" checked={(e.show_remaining ?? 1) ? true : false} /> Show "only X left" when 20 or fewer remain</label>
+    <label class="check"><input type="checkbox" name="show_remaining" checked={(e.show_remaining ?? 1) ? true : false} /> Show "only X left" when 30 or fewer remain</label>
     <label class="check"><input type="checkbox" name="listed" checked={(e.listed ?? 1) ? true : false} /> List on the public events page (untick for private, link-only events)</label>
   </div>
   <div class="card">

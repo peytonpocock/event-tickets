@@ -4,7 +4,7 @@ import Icon from "../../../components/Icon.astro";
 import { getEnv, paymentRoute } from "../../../lib/env";
 import { getStaff } from "../../../lib/auth";
 import { getOrg } from "../../../lib/org";
-import { loadEvent, eventAvailability, eventSaleState } from "../../../lib/inventory";
+import { loadEvent, eventAvailability, eventSaleState, LOW_STOCK } from "../../../lib/inventory";
 import { joinQueue, queueStatus } from "../../../lib/queue";
 import { parseQuestions } from "../../../lib/questions";
 import { url, absUrl, money, fmtDate, fmtTime, fmtDateTime } from "../../../lib/util";
@@ -164,7 +164,7 @@ const paras = (ev.description || "").split(/\n\s*\n/).filter(Boolean);
                   <div class="tt-bottom">
                     <div class="tt-meta">
                       {t.admits > 1 && <span class="chip"><Icon name="users" size={15} />Admits {t.admits}</span>}
-                      {ev.show_remaining && t.available > 0 && t.available <= 20 ? <span class="chip warn"><span class="live-dot"></span>Only {t.available} left</span> : null}
+                      {ev.show_remaining && t.available > 0 && t.available <= LOW_STOCK ? <span class="chip warn"><span class="live-dot"></span>Only {t.available} left</span> : null}
                       {t.minPerOrder > 1 && <span class="chip">Min {t.minPerOrder}</span>}
                       {t.state === "not_yet" && t.sale_starts_at && <span class="chip">On sale {fmtDateTime(t.sale_starts_at)}</span>}
                       {t.access_code && <span class="chip soft"><Icon name="lock" size={14} />Unlocked</span>}

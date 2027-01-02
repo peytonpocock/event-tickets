@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { getEnv, paymentRoute } from "../../../lib/env";
 import { getOrg } from "../../../lib/org";
-import { loadEvent, eventAvailability, eventSaleState } from "../../../lib/inventory";
+import { loadEvent, eventAvailability, eventSaleState, LOW_STOCK } from "../../../lib/inventory";
 import { parseQuestions } from "../../../lib/questions";
 import { joinQueue, queueStatus } from "../../../lib/queue";
 import { absUrl, json } from "../../../lib/util";
@@ -41,7 +41,7 @@ export const GET: APIRoute = async ({ params, locals, request }) => {
     currency: ev.currency || "gbp",
     phone: ev.phone_mode,
     terms: ev.require_terms ? ev.terms_text || "" : null,
-    remaining: ev.show_remaining || remaining <= 20 ? remaining : null,
+    remaining: ev.show_remaining && remaining <= LOW_STOCK ? remaining : null,
     feePence: ev.booking_fee_pence || 0,
     feePercent: ev.booking_fee_percent || 0,
     demo: route.mode === "demo",
