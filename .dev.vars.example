@@ -18,3 +18,8 @@ PAYMENTS_MODE=demo
 # RESEND_API_KEY=re_...
 # EMAIL_FROM=Tickets <tickets@peyton.media>
 # EMAIL_REPLY_TO=you@example.com
+
+# Forward mail that Resend receives (e.g. replies to ticket emails) to your own inbox.
+# Resend webhook: URL /tickets/api/resend/inbound, event email.received.
+# RESEND_WEBHOOK_SECRET=whsec_...
+# FORWARD_EMAILS_TO=you@example.com

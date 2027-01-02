@@ -12,6 +12,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
   EMAIL_REPLY_TO?: string;
+  RESEND_WEBHOOK_SECRET?: string; // signing secret of the Resend webhook for received mail
+  FORWARD_EMAILS_TO?: string; // where mail received by the domain is forwarded (comma-separated)
   PUBLIC_URL?: string;
   BRAND_NAME?: string;
 }
